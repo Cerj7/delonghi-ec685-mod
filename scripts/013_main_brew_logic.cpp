@@ -14,7 +14,7 @@
 //   V open|V close (заборонено сирі Tt/S/H/Pp/Ps і голі open/close).
 //   1. Потенціометр температури (A1) задає цільову температуру термоблоку
 //      (TARGET_MIN_C…TARGET_MAX_C).
-//   2. ПІ-регулятор за термопарою термоблоку (MAX6675 #1, CS = A2) керує
+//   2. ПІ-регулятор за термопарою термоблоку (MAX6675 #1, CS = D11) керує
 //      SSR ТЕНу (D4, HIGH = нагрів) часовим ШІМ з вікном 1 с.
 //   3. OLED (013): heat/ready FR-034 @ BREW_DISPLAY_INTERVAL_MS — 3 rows:
 //      T_now / (T_tar + Heat) / (P_now + P_tar); BREW_2 FR-008 — без P_tar;
@@ -24,8 +24,7 @@
 //      лише в ESPRESSO_HEAT / ESPRESSO_READY (FR-034).
 //   5. Кнопки / панель UART — FSM (див. MachineState).
 //   6. Watchdog 2 с: зависання → reset → ТЕН LOW, помпа 0.
-//   7. CS другої термопари (бачок, D11) не читається, але тримається HIGH —
-//      інакше конфлікт на спільній шині SO і Tt читається як 0.0.
+//   7. Друга термопара (бачок, A2) дає температуру води для USB-логу.
 //   8. Захист: невалідне/залипле показання термопари або перегрів → ТЕН OFF.
 //
 // Піни — за pinout у readme.md (після перенесення термопар):
@@ -37,8 +36,8 @@
 //   D8  PANEL_TX → D5 плати кнопок (UART 19200)
 //   D9  PANEL_RX ← D6 плати кнопок (UART 19200)
 //   D10 ручка пари — isSteamHandleOpen()
-//   A2  CS термопари #1 — термоблок   ← регулятор і показ
-//   D11 CS термопари #2 — бачок води  ← не читаємо, але тримаємо HIGH!
+//   D11 CS термопари #1 — термоблок   ← регулятор і показ
+//   A2  CS термопари #2 — бачок води (USB-телеметрія)
 //   D12 SO / D13 SCK — спільна шина MAX6675
 //   A0  потенціометр помпи (PUMP_MIN_PCT…PUMP_MAX_PCT)
 //   A1  потенціометр температури термоблоку (TARGET_MIN_C…TARGET_MAX_C)
@@ -182,14 +181,14 @@ const float FLOW_PULSES_PER_ML = 0.0f;
 #define OLED_I2C_ADDR 0x3C
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
-// --- Термопара термоблоку (MAX6675 #1, CS = A2) ---
+// --- Термопара термоблоку (MAX6675 #1, CS = D11) ---
 #define THERMO_SO 12
 #define THERMO_SCK 13
-#define THERMO_CS_BLOCK A2
-// CS другого модуля (бачок). Не читаємо, але тримати HIGH ОБОВ'ЯЗКОВО —
-// див. setupUnusedPins().
-#define THERMO_CS_TANK 11
+#define THERMO_CS_BLOCK 11
+#define THERMO_CS_TANK A2
+// Обидва конструктори MAX6675 тримають відповідний CS у HIGH до читання.
 MAX6675 thermoT(THERMO_SCK, THERMO_CS_BLOCK, THERMO_SO);
+MAX6675 thermoWater(THERMO_SCK, THERMO_CS_TANK, THERMO_SO);
 
 // --- Піни ---
 #define DIMMER_GATE_PIN 3
@@ -780,8 +779,8 @@ void updateTemperature(unsigned long now) {
   if (!isnan(tempBlockC) && tempBlockC < 0.1f && zeroTempStreak < 255) {
     zeroTempStreak++;
     if (zeroTempStreak == 4) {
-      Serial.println(F("# WARN Tt=0.0 — перевір CS термопари бачка (D11) = HIGH "
-                       "і CS термоблоку (A2)"));
+      Serial.println(F("# WARN Tt=0.0 — перевір CS термопари бачка (A2) = HIGH "
+                       "і CS термоблоку (D11)"));
     }
   } else if (tempBlockC >= 0.1f) {
     zeroTempStreak = 0;
@@ -1044,30 +1043,27 @@ void logSerial(unsigned long now) {
   }
   lastSerialMs = now;
 
-  // t_ms,Tt_C,temp_valid,set_C,heater_pct,heater_on,pump_cmd_pct,dimmer_0_255,steam_h,state
+  // readCelsius() звільняє спільну шину (CS HIGH) після кожного читання.
+  const float waterC = thermoWater.readCelsius();
+  const uint32_t pulses = getFlowPulses();
+  Serial.print(F("t_ms="));
   Serial.print(now);
-  Serial.print(',');
-  if (isnan(tempBlockC)) {
-    Serial.print(F("nan"));
-  } else {
-    Serial.print(tempBlockC, 2);
-  }
-  Serial.print(',');
-  Serial.print(tempValid ? 1 : 0);
-  Serial.print(',');
+  Serial.print(F(" T_now="));
+  Serial.print(tempBlockC, 2);
+  Serial.print(F(" C T_tar="));
   Serial.print(activeTargetC, 1);
-  Serial.print(',');
+  Serial.print(F(" C water_C="));
+  Serial.print(waterC, 2);
+  Serial.print(isSteamHandleOpen() ? F(" V open") : F(" V close"));
+  Serial.print(F(" Heat="));
   Serial.print(heaterPercent);
-  Serial.print(',');
-  Serial.print(heaterGateOn ? 1 : 0);
-  Serial.print(',');
+  Serial.print(F("% flow_pulses="));
+  Serial.print(pulses);
+  Serial.print(F(" P_now="));
   Serial.print(pumpCommandPct);
-  Serial.print(',');
-  Serial.print(pumpDimmerLevel);
-  Serial.print(',');
-  Serial.print(isSteamHandleOpen() ? 1 : 0);
-  Serial.print(',');
-  Serial.println((uint8_t)machineState);
+  Serial.print(F("% P_tar="));
+  Serial.print(potPumpPercent);
+  Serial.println('%');
 }
 
 // ---------------------------------------------------------------------------
@@ -1668,14 +1664,6 @@ void setupUnusedPins() {
   // Потенціометри — аналогові входи без підтяжки
   pinMode(PUMP_POT_PIN, INPUT);
   pinMode(TEMP_POT_PIN, INPUT);
-
-  // CS термопари бачка (D11) НЕ читаємо, але зобов'язані тримати HIGH!
-  // Обидва MAX6675 сидять на спільній шині SO (D12). Якщо CS другого чипа
-  // лишити «плаваючим» входом, він може опинитися в LOW і тоді ОБИДВА модулі
-  // одночасно виганяють дані на SO — шина конфліктує, і перший модуль читає
-  // усі нулі → readCelsius() повертає рівно 0.0 (не NAN, бо біт обриву теж 0).
-  pinMode(THERMO_CS_TANK, OUTPUT);
-  digitalWrite(THERMO_CS_TANK, HIGH);
 }
 
 void setup() {
@@ -1732,7 +1720,6 @@ void setup() {
 
   Serial.println(F("# EC685 main brew logic + panel UART"));
   Serial.println(F("# USB service: DC0 (clear); optional DC1 (force latch)"));
-  Serial.println(F("# t_ms,Tt_C,temp_valid,set_C,heater_pct,heater_on,pump_cmd_pct,dimmer_0_255,steam_h,state"));
 
   const unsigned long now = millis();
   lastBlockTempMs = now;
