@@ -9,7 +9,7 @@ End-to-end перевірка після імплементації delta в `01
 3. Основна з оновленим `scripts/013_main_brew_logic.cpp` (descale FSM + heater gate).
 4. Лінк D6↔D9, D5↔D8, GND; ручка пари; флоуметр; OLED; термопара.
 5. USB Serial основної: **115200**.
-6. `FLOW_PULSES_PER_ML > 0` (калібрування) **або** тимчасово зменшений `DESCALE_PHASE_VOLUME_ML` під відомий об’єм стенду.
+6. Для встановленого флоуметра `FLOW_PULSES_PER_ML` дорівнює 1,925. Штатна ціль кожної фази (1000 мл) відповідає 1925 імпульсам.
 7. Для швидких прогонів MAY зменшити `DESCALE_HOLD_ENTER_MS` / phase volume — лишайте зміни лише в Tunables.
 8. `DESCALE_PHASE1_TEMP_C = 53` (або тимчасово інше для стенду) лишається Tunable.
 

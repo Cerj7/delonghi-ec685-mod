@@ -97,7 +97,7 @@
 
 | Constant | Default | Used for |
 | --- | --- | --- |
-| `FLOW_PULSES_PER_ML` | 0 | 0 = імпульси в логу; OLED brew більше не вимагає лічильник |
+| `FLOW_PULSES_PER_ML` | 1,925 | Імпульсів на мл для розрахунку об’єму. USB-поле `flow_pulses` завжди містить імпульси |
 
 ## OLED copy (cold flush)
 

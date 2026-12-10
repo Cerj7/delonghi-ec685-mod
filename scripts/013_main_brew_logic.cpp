@@ -195,11 +195,9 @@ const long LINK_BAUD = 19200;
 const long PC_BAUD = 115200;
 const uint8_t LINK_CODE_MAX_LEN = 3;  // Макс. довжина коду панелі (напр. P11)
 
-// --- Flow display / volume ---
-// 0 = показувати імпульси флоуметра; >0 = мл (імпульси / FLOW_PULSES_PER_ML).
-// Descale volume (FR-009 / SC volume scenarios): MUST be > 0 у проді / стенді
-// з об’ємом; інакше мл з імпульсів недоступні (див. descale-tunables.md).
-const float FLOW_PULSES_PER_ML = 0.0f;
+// --- Калібрування флоуметра ---
+// AB32-S21PO12C-11R (у паспорті ODE — TAB32-S21PO12C-11R): 1925 імп/л.
+const float FLOW_PULSES_PER_ML = 1925.0f / 1000.0f;
 
 // --- OLED 0.91" 128x32 I2C (SDA=A4, SCL=A5) ---
 #define SCREEN_WIDTH 128
@@ -382,6 +380,9 @@ enum DescaleUiPrompt : uint8_t {
   DESCALE_UI_REFILL_WATER,
 };
 
+// Явний прототип не дає Arduino IDE вставити оголошення функції перед enum.
+void showDescaleUiPrompt(DescaleUiPrompt id, unsigned int countdownSec);
+
 // --- Brew profile phase (data-model BrewProfile; FR-004) ---
 enum BrewPhase : uint8_t {
   BREW_PHASE_PREINFUSE = 0,
@@ -482,21 +483,11 @@ uint32_t pollFlowPulses() {
   return getFlowPulses();
 }
 
-// WaterCounter.displayValue: pulses, або мл якщо FLOW_PULSES_PER_ML > 0.
-float flowDisplayValue(uint32_t pulses) {
-  if (FLOW_PULSES_PER_ML > 0.0f) {
-    return (float)pulses / FLOW_PULSES_PER_ML;
-  }
-  return (float)pulses;
-}
-
-// DescaleSession.phaseVolumeMl (derived): phasePulses / FLOW_PULSES_PER_ML.
-// FR-009 / research §5: volume criterion requires FLOW_PULSES_PER_ML > 0.
-float descalePhaseVolumeMl() {
+float flowVolumeMl(uint32_t pulses) {
   if (FLOW_PULSES_PER_ML <= 0.0f) {
     return 0.0f;
   }
-  return (float)descaleSession.phasePulses / FLOW_PULSES_PER_ML;
+  return (float)pulses / FLOW_PULSES_PER_ML;
 }
 
 // T018 / FR-009: phase volume ≥ DESCALE_PHASE_VOLUME_ML (compare hook for T019/T020).
@@ -504,19 +495,22 @@ bool descalePhaseVolumeReached() {
   if (FLOW_PULSES_PER_ML <= 0.0f) {
     return false;
   }
-  return descalePhaseVolumeMl() >= (float)DESCALE_PHASE_VOLUME_ML;
+  return flowVolumeMl(descaleSession.phasePulses) >= (float)DESCALE_PHASE_VOLUME_ML;
 }
 
 // T018 / FR-009: fold ISR flow counter into DescaleSession.phasePulses;
 // stamp lastFlowPulseMs on new pulses (no-flow arm uses it in T019).
-void accumulateDescalePhasePulses() {
-  const uint32_t delta = getFlowPulses();
+void accumulateDescalePhasePulses(unsigned long now) {
+  // Імпульс, що надійде після зчитування та обнулення, увійде в наступну порцію.
+  noInterrupts();
+  const uint32_t delta = flowPulses;
+  flowPulses = 0;
+  interrupts();
   if (delta == 0UL) {
     return;
   }
   descaleSession.phasePulses += delta;
-  descaleSession.lastFlowPulseMs = millis();
-  resetFlowPulses();
+  descaleSession.lastFlowPulseMs = now;
 }
 
 // ---------------------------------------------------------------------------
@@ -716,15 +710,19 @@ bool steamReadyCriterion() {
   return tempBlockC >= STEAM_READY_TARGET_C;
 }
 
+void printOledLine(uint8_t y, const __FlashStringHelper *text) {
+  display.setCursor(0, y);
+  display.print(text);
+}
+
 void showFaultOled() {
   if (!displayOk) {
     return;
   }
   display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
   display.setTextSize(2);
-  display.setCursor(0, 8);
-  display.print(F("FAULT"));
+  printOledLine(8, F("FAULT"));
+  display.setTextSize(1);
   display.display();
   lastOledMs = millis();
 }
@@ -1013,6 +1011,28 @@ void updateTemperature(unsigned long now) {
 // ---------------------------------------------------------------------------
 // OLED
 // ---------------------------------------------------------------------------
+void printTargetTemperature(uint8_t y) {
+  printOledLine(y, F("T_tar="));
+  display.print((int)(activeTargetC + 0.5f));
+}
+
+void printHeaterPercent(uint8_t x, uint8_t percent) {
+  display.setCursor(x, 12);
+  display.print(F("Heat="));
+  display.print(percent);
+  display.print(F("%"));
+}
+
+void printBlockTemperature() {
+  printOledLine(0, F("T_now="));
+  if (isnan(tempBlockC)) {
+    display.print(F("---"));
+  } else {
+    display.print(tempBlockC, 1);
+    display.print(F("C"));
+  }
+}
+
 // T084 / FR-033 / SC-016: COLD_FLUSH OLED — countdown only (not brew-metrics).
 // N = ceil(remainingMs/1000); EN ASCII for default SSD1306 font.
 void showColdFlushOled(unsigned long now) {
@@ -1027,95 +1047,41 @@ void showColdFlushOled(unsigned long now) {
   const unsigned int nSec = (unsigned int)((remainingMs + 999UL) / 1000UL);
 
   display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
-  display.setCursor(0, 12);
-  display.print(F("Cold flush "));
+  printOledLine(12, F("Cold flush "));
   display.print(nSec);
   display.print(F(" s"));
   display.display();
 }
 
-// T089 / FR-034 / SC-017: ESPRESSO_HEAT / ESPRESSO_READY OLED — 5 values on 3 rows
+// FR-008 / FR-034: espresso and brew metrics share three OLED rows.
 // (T_tar+Heat combined; P_now / P_tar spaced). Y = 0 / 12 / 24 for even gaps on 128×32.
 // Labels from contracts/tunable-constants.md § OLED labels (no raw Tt/S/H/Pp/Ps).
 // Pump row uses short aliases (width); routed from updateOled @ BREW_DISPLAY_INTERVAL_MS (T090).
-void showEspressoHeatReadyOled() {
+void showEspressoMetricsOled(bool showPumpTarget) {
   if (!displayOk) {
     return;
   }
 
   display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
 
   // Row 1 — T_current (tempBlockC); short T_now fits 128 px with decimals.
-  display.setCursor(0, 0);
-  display.print(F("T_now="));
-  if (isnan(tempBlockC)) {
-    display.print(F("---"));
-  } else {
-    display.print(tempBlockC, 1);
-    display.print(F("C"));
-  }
+  printBlockTemperature();
 
   // Row 2 — T_target + Heat_power on one line (activeTargetC == espressoTargetC).
   // Heat at x=72 — same column as P_tar; gap stays wide for 2–3 digit T_tar.
-  display.setCursor(0, 12);
-  display.print(F("T_tar="));
-  display.print((int)(activeTargetC + 0.5f));
-  display.setCursor(72, 12);
-  display.print(F("Heat="));
-  display.print(heaterPercent);
-  display.print(F("%"));
+  printTargetTemperature(12);
+  printHeaterPercent(72, heaterPercent);
 
   // Row 3 — Pump_current (pumpCommandPct) + Pump_target (potPumpPercent / A0).
-  display.setCursor(0, 24);
-  display.print(F("P_now="));
+  printOledLine(24, F("P_now="));
   display.print(pumpCommandPct);
-  display.setCursor(72, 24);
-  display.print(F("P_tar="));
-  display.print(potPumpPercent);
-
-  display.display();
-}
-
-// T083 / T091 / FR-008 / SC-004: BREW_2 OLED — T_current, T_target, Heat_power,
-// Pump_current on 3 rows (T_tar+Heat combined) @ BREW_DISPLAY_INTERVAL_MS
-// (no Pump_target; water counter N/A). Same Y = 0 / 12 / 24 as heat/ready.
-void showBrew2Oled() {
-  if (!displayOk) {
-    return;
-  }
-
-  display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
-
-  // Row 1 — T_current (tempBlockC); short T_now.
-  display.setCursor(0, 0);
-  display.print(F("T_now="));
-  if (isnan(tempBlockC)) {
-    display.print(F("---"));
+  if (showPumpTarget) {
+    display.setCursor(72, 24);
+    display.print(F("P_tar="));
+    display.print(potPumpPercent);
   } else {
-    display.print(tempBlockC, 1);
-    display.print(F("C"));
+    display.print(F("%"));
   }
-
-  // Row 2 — T_target + Heat_power on one line (same x=72 column as heat/ready).
-  display.setCursor(0, 12);
-  display.print(F("T_tar="));
-  display.print((int)(activeTargetC + 0.5f));
-  display.setCursor(72, 12);
-  display.print(F("Heat="));
-  display.print(heaterPercent);
-  display.print(F("%"));
-
-  // Row 3 — Pump_current (pumpCommandPct); short P_now. No Pump_target (FR-008).
-  display.setCursor(0, 24);
-  display.print(F("P_now="));
-  display.print(pumpCommandPct);
-  display.print(F("%"));
 
   display.display();
 }
@@ -1132,24 +1098,12 @@ void showSteamOled() {
       (machineState == STEAM_COOL) ? 0 : heaterPercent;
 
   display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
 
   // Row 1 — T_current (tempBlockC); short T_now.
-  display.setCursor(0, 0);
-  display.print(F("T_now="));
-  if (isnan(tempBlockC)) {
-    display.print(F("---"));
-  } else {
-    display.print(tempBlockC, 1);
-    display.print(F("C"));
-  }
+  printBlockTemperature();
 
   // Row 2 — Heat_power (heaterPercent); short Heat; cool always 0.
-  display.setCursor(0, 12);
-  display.print(F("Heat="));
-  display.print(heaterPctShown);
-  display.print(F("%"));
+  printHeaterPercent(0, heaterPctShown);
 
   // Row 3 — Valve open|close (FR-024 / FR-029); short V open|V close.
   display.setCursor(0, 24);
@@ -1162,6 +1116,10 @@ void showSteamOled() {
   display.display();
 }
 
+void printSteamButtonInstruction(uint8_t y) {
+  printOledLine(y, F("натисніть кнопку Пар"));
+}
+
 // T009 / FR-017: DescaleUiPrompt → UA Flash lines (data-model.md).
 // Y = 0/8/16/24 (4 rows @ size 1 on 128×32). FSM refresh rules → T012+.
 // countdownSec: remaining whole seconds for COUNTDOWN only.
@@ -1171,78 +1129,46 @@ void showDescaleUiPrompt(DescaleUiPrompt id, unsigned int countdownSec) {
   }
 
   display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
 
   switch (id) {
     case DESCALE_UI_COUNTDOWN:
       // «Режим декальцинації через N сек»
-      display.setCursor(0, 0);
-      display.print(F("Режим декальцинації"));
-      display.setCursor(0, 8);
-      display.print(F("через "));
+      printOledLine(0, F("Режим декальцинації"));
+      printOledLine(8, F("через "));
       display.print(countdownSec);
       display.print(F(" сек"));
       break;
 
-    case DESCALE_UI_PREP:
-      // «Залийте 1 л очисника, відкрийте ручку та натисніть кнопку "Пар"»
-      display.setCursor(0, 0);
-      display.print(F("Залийте 1 л очисника,"));
-      display.setCursor(0, 8);
-      display.print(F("відкрийте ручку та"));
-      display.setCursor(0, 16);
-      display.print(F("натисніть кнопку Пар"));
-      break;
-
     case DESCALE_UI_HANDLE_CLOSED:
-      // Пояснення: відкрийте ручку пари
-      display.setCursor(0, 0);
-      display.print(F("Відкрийте ручку пари"));
+      printOledLine(0, F("Відкрийте ручку пари"));
       break;
 
     case DESCALE_UI_PHASE1_RUN:
-      // «Виконується декальцинація: фаза очистки»
-      display.setCursor(0, 0);
-      display.print(F("Виконується"));
-      display.setCursor(0, 8);
-      display.print(F("декальцинація:"));
-      display.setCursor(0, 16);
-      display.print(F("фаза очистки"));
+    case DESCALE_UI_PHASE2_RUN:
+      printOledLine(0, F("Виконується"));
+      printOledLine(8, F("декальцинація:"));
+      printOledLine(16, id == DESCALE_UI_PHASE1_RUN ? F("фаза очистки") : F("фаза промивання"));
+      break;
+
+    case DESCALE_UI_PREP:
+      printOledLine(0, F("Залийте 1 л очисника,"));
+      printOledLine(8, F("відкрийте ручку та"));
+      printSteamButtonInstruction(16);
       break;
 
     case DESCALE_UI_REFILL:
-      // «Долийте очисник і натисніть кнопку "Пар"»
-      display.setCursor(0, 0);
-      display.print(F("Долийте очисник і"));
-      display.setCursor(0, 8);
-      display.print(F("натисніть кнопку Пар"));
+      printOledLine(0, F("Долийте очисник і"));
+      printSteamButtonInstruction(8);
       break;
 
     case DESCALE_UI_WAIT_RINSE:
-      // «Залийте 1 л води та натисніть кнопку "Пар"»
-      display.setCursor(0, 0);
-      display.print(F("Залийте 1 л води та"));
-      display.setCursor(0, 8);
-      display.print(F("натисніть кнопку Пар"));
-      break;
-
-    case DESCALE_UI_PHASE2_RUN:
-      // Виконання промивання (дзеркало PHASE1_RUN)
-      display.setCursor(0, 0);
-      display.print(F("Виконується"));
-      display.setCursor(0, 8);
-      display.print(F("декальцинація:"));
-      display.setCursor(0, 16);
-      display.print(F("фаза промивання"));
+      printOledLine(0, F("Залийте 1 л води та"));
+      printSteamButtonInstruction(8);
       break;
 
     case DESCALE_UI_REFILL_WATER:
-      // «Долийте воду і натисніть кнопку "Пар"»
-      display.setCursor(0, 0);
-      display.print(F("Долийте воду і"));
-      display.setCursor(0, 8);
-      display.print(F("натисніть кнопку Пар"));
+      printOledLine(0, F("Долийте воду і"));
+      printSteamButtonInstruction(8);
       break;
 
     default:
@@ -1337,12 +1263,12 @@ void updateOled(unsigned long now) {
 
   // T090 / FR-034 / SC-017: do not use legacy 006-style idle layout for these.
   if (machineState == ESPRESSO_HEAT || machineState == ESPRESSO_READY) {
-    showEspressoHeatReadyOled();
+    showEspressoMetricsOled(true);
     return;
   }
 
   if (machineState == BREW_2) {
-    showBrew2Oled();
+    showEspressoMetricsOled(false);
     return;
   }
 
@@ -1363,7 +1289,7 @@ void updateOled(unsigned long now) {
     if (descaleHoldGesture.countdownVisible) {
       showDescaleUiPrompt(DESCALE_UI_COUNTDOWN, descaleHoldCountdownSec(now));
     } else {
-      showEspressoHeatReadyOled();
+      showEspressoMetricsOled(true);
     }
     return;
   }
@@ -1376,33 +1302,19 @@ void updateOled(unsigned long now) {
   // T095 fallback OLED (non-brew/steam/fault): shared short labels only
   // (contracts/tunable-constants.md § OLED labels — no Tt/S/H/Pp/Ps).
   display.clearDisplay();
-  display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
 
   // Рядок 1 — T_current (tempBlockC); short T_now.
   // «!» у кінці = показання невалідне (обрив, конфлікт на шині) → ТЕН OFF.
-  display.setCursor(0, 0);
-  display.print(F("T_now="));
-  if (isnan(tempBlockC)) {
-    display.print(F("---"));
-  } else {
-    display.print(tempBlockC, 1);
-    display.print(F("C"));
-  }
+  printBlockTemperature();
   if (!tempValid) {
     display.print(F("!"));
   }
 
   // Рядок 2 — Heat_power (heaterPercent); short Heat.
-  display.setCursor(0, 12);
-  display.print(F("Heat="));
-  display.print(heaterPercent);
-  display.print(F("%"));
+  printHeaterPercent(0, heaterPercent);
 
   // Рядок 3 — T_target (activeTargetC); short T_tar (fallback / non-espresso).
-  display.setCursor(0, 24);
-  display.print(F("T_tar="));
-  display.print((int)(activeTargetC + 0.5f));
+  printTargetTemperature(24);
 
   display.display();
 }
@@ -1430,8 +1342,9 @@ void logSerial(unsigned long now) {
   Serial.print(isSteamHandleOpen() ? F(" V open") : F(" V close"));
   Serial.print(F(" Heat="));
   Serial.print(heaterPercent);
-  Serial.print(F("% flow_pulses="));
-  Serial.print(pulses);
+  Serial.print(F(" flow_ml="));
+  Serial.print(flowVolumeMl(descaleSession.phase == DESCALE_SESSION_NONE
+                                ? pulses : descaleSession.phasePulses), 2);
   Serial.print(F(" P_now="));
   Serial.print(pumpCommandPct);
   Serial.print(F("% P_tar="));
@@ -2194,7 +2107,7 @@ void updateMachineState(unsigned long now) {
       }
 
       // T018: fold ISR → phasePulses; stamp lastFlowPulseMs on new pulses.
-      accumulateDescalePhasePulses();
+      accumulateDescalePhasePulses(now);
 
       // T020 / FR-011: volume ≥ target (incl. no-flow ON when already ≥ target)
       // → WAIT_RINSE; priority over refill. No DC0 / DecalcTimer clear (FR-014).
@@ -2254,7 +2167,7 @@ void updateMachineState(unsigned long now) {
       // wait/success/refill — only volume / no-flow / FAULT (hydraulic path).
 
       // T024: fold ISR → phasePulses; stamp lastFlowPulseMs on new pulses.
-      accumulateDescalePhasePulses();
+      accumulateDescalePhasePulses(now);
 
       // T024 / T026 / FR-012a, FR-013: volume ≥ target (incl. no-flow ON when
       // already ≥ target) → success (DC0 clear + coolOrReady); priority over refill.
@@ -2559,10 +2472,8 @@ void setup() {
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
     display.setTextSize(1);
-    display.setCursor(0, 4);
-    display.print(F("EC685: PI heater"));
-    display.setCursor(0, 16);
-    display.print(F("set 20..100 C, A1"));
+    printOledLine(4, F("EC685: PI heater"));
+    printOledLine(16, F("set 20..100 C, A1"));
     display.display();
   }
 

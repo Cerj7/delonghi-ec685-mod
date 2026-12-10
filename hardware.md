@@ -2,6 +2,7 @@
 | Компонент | Призначення  | Посилання | Примітка |
 | --- | --- | --- |
 | **Arduino nano v3** | Керує температурою і помпою | - | - |
+| **Флоуметр ODE AB32-S21PO12C-11R** | Вимірює об’єм води, сигнал на `D5` | [Паспорт ODE, модель TAB32-S21PO12C-11R](assets/ode-ab32-series.pdf) | 1925 імп/л (1,925 імп/мл), приблизно 0,51948 г води на імпульс |
 | **OLED дисплей 0.91" I2C 128x32** | Показує задану температуру, потужність помпи (%) | [Link](https://arduino.ua/ru/prod1795-oled-displei-modyl-0-91-i2c-128x32-belii) | - |
 | **Диммер 220В для Arduino и ESP8266** | Керує потужністю помпи | [Link](https://arduino.ua/ru/prod2958-dimmer-220v-dlya-arduino?srsltid=AfmBOoqyaPptOOx9A-zqa-RT85E44u1Yr0KA4wj-gAlQNDFWqK3rmaQv) | [Бібліотека](https://github.com/serhiy23412/AC_dimmer-dmr-0.2.1) |
 | **Потенціометр 10 кОм** | Задає потужність помпи | - | - |
