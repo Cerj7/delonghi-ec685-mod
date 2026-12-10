@@ -28,7 +28,7 @@
 //   8. Захист: невалідне/залипле показання термопари або перегрів → ТЕН OFF.
 //
 // Піни — за pinout у readme.md (після перенесення термопар):
-//   D2  Zero-Cross диммера (фіксовано бібліотекою AC_Dimmer, INT0)
+//   D2  Zero-Cross диммера (INT0, Timer1)
 //   D3  GATE диммера → симистор помпи
 //   D4  SSR ТЕНу — вихід часового ШІМ (HIGH = нагрів)
 //   D5  флоуметр — PCINT pulse counter (WaterCounter)
@@ -47,12 +47,11 @@
 //   1. Adafruit GFX Library
 //   2. Adafruit SSD1306
 //   3. MAX6675 library (by Adafruit)
-//   4. AC_dimmer-dmr-0.2.1 (zip з https://github.com/serhiy23412/AC_dimmer-dmr-0.2.1)
-//   5. NeoSWSerial (панель UART @ 19200). Обов'язково в NeoSWSerial.h увімкнути
+//   4. NeoSWSerial (панель UART @ 19200). Обов'язково в NeoSWSerial.h увімкнути
 //      NEOSWSERIAL_EXTERNAL_PCINT — інакше бібліотека займає всі PCINT* і
 //      конфліктує з ISR флоуметра на D5 (__vector_5). Скетч сам: PCINT0→panel,
 //      PCINT2→flowmeter. (SoftwareSerial має ту саму проблему.)
-//   6. EEPROM (декальцинація)
+//   5. EEPROM (декальцинація)
 //
 // Спека / план: specs/001-main-brew-logic/; docs/main-brew-logic.md (пізніше)
 
@@ -60,8 +59,8 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <max6675.h>
-#include <AC_Dimmer.h>
 #include <avr/wdt.h>
+#include <util/atomic.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -102,6 +101,9 @@ const float HEAT_UP_OVERSHOOT_OK_C = 5.0f;
 const float SAFETY_CUTOFF_C = 145.0f;
 const float TEMP_VALID_MIN_C = 1.0f;    // Нижня правдоподібність термопари
 const float TEMP_VALID_MAX_C = 200.0f;  // Верхня правдоподібність термопари
+
+// Тимчасово до ремонту панелі: після B2 може приходити зайвий B1.
+constexpr bool B1_COLD_FLUSH_ENABLED = false;
 
 // --- Timing (ms unless noted) ---
 const unsigned long READY_HOLD_MS = 1000;            // Утримання в смузі перед HE0/LT0 (FR-002, SC-001)
@@ -216,6 +218,7 @@ MAX6675 thermoT(THERMO_SCK, THERMO_CS_BLOCK, THERMO_SO);
 MAX6675 thermoWater(THERMO_SCK, THERMO_CS_TANK, THERMO_SO);
 
 // --- Піни ---
+#define DIMMER_ZERO_CROSS_PIN 2
 #define DIMMER_GATE_PIN 3
 #define HEATER_PIN 4
 #define FLOWMETER_PIN 5
@@ -224,7 +227,6 @@ MAX6675 thermoWater(THERMO_SCK, THERMO_CS_TANK, THERMO_SO);
 
 #define PUMP_POT_PIN A0
 #define TEMP_POT_PIN A1
-#define PUMP_DIMMER 0  // номер каналу диммера в AC_Dimmer (від 0)
 
 NeoSWSerial panel(PANEL_RX_PIN, PANEL_TX_PIN);
 
@@ -262,7 +264,7 @@ uint8_t zeroTempStreak = 0;
 // potPumpPercent — A0 → PUMP_MIN_PCT…PUMP_MAX_PCT (для FLOW); pumpCommandPct — фактична команда.
 uint8_t potPumpPercent = PUMP_MIN_PCT;
 uint8_t pumpCommandPct = PUMP_OFF_PCT;
-uint8_t pumpDimmerLevel = 0;  // фактично застосований рівень диммера
+volatile uint8_t pumpDimmerLevel = 0;  // loop записує, ISR переходу через нуль читає
 float pumpPercentFiltered = 0.0f;  // згладжена позиція ручки A0, 0…100
 
 // --- Стан: уставки (data-model TemperatureSetpoint) ---
@@ -381,7 +383,7 @@ enum DescaleUiPrompt : uint8_t {
 };
 
 // Явний прототип не дає Arduino IDE вставити оголошення функції перед enum.
-void showDescaleUiPrompt(DescaleUiPrompt id, unsigned int countdownSec);
+void printDescalePrompt(Print &out, DescaleUiPrompt id);
 
 // --- Brew profile phase (data-model BrewProfile; FR-004) ---
 enum BrewPhase : uint8_t {
@@ -535,25 +537,63 @@ uint8_t powerPercentToDimmerLevel(uint8_t percent) {
   return 0;
 }
 
-// AC_Dimmer пише в спільний масив, який читає ISR zero-cross. Виклик робимо
-// атомарно, щоб ISR не побачив напівоновлене значення.
+// Nano 16 MHz, Timer1 / 8: 0.5 мкс/такт. Фазова затримка та ширина
+// імпульсу як в AC_Dimmer. Окремі переривання лишають UART доступним
+// протягом 30 мкс між фронтами GATE (один біт панелі триває 52 мкс).
+const uint16_t DIMMER_ZERO_DELAY_TICKS = 19850;
+const uint8_t DIMMER_TICKS_PER_LEVEL = 77;
+const uint8_t DIMMER_GATE_PULSE_TICKS = 60;
+
+void onPumpZeroCross() {
+  digitalWrite(DIMMER_GATE_PIN, LOW);
+  TIMSK1 = 0;
+  TCNT1 = 0;
+  const uint8_t level = pumpDimmerLevel;
+  if (level != 0) {
+    OCR1A = DIMMER_ZERO_DELAY_TICKS - DIMMER_TICKS_PER_LEVEL * level;
+    TIFR1 = _BV(OCF1A);
+    TIMSK1 = _BV(OCIE1A);
+  }
+}
+
+ISR(TIMER1_COMPA_vect) {
+  digitalWrite(DIMMER_GATE_PIN, HIGH);
+  OCR1B = TCNT1 + DIMMER_GATE_PULSE_TICKS;
+  TIFR1 = _BV(OCF1B);
+  TIMSK1 = _BV(OCIE1B);
+}
+
+ISR(TIMER1_COMPB_vect) {
+  digitalWrite(DIMMER_GATE_PIN, LOW);
+  TIMSK1 = 0;
+}
+
+void setupPumpDimmer() {
+  digitalWrite(DIMMER_GATE_PIN, LOW);
+  pinMode(DIMMER_GATE_PIN, OUTPUT);
+  pinMode(DIMMER_ZERO_CROSS_PIN, INPUT);
+  TIMSK1 = 0;
+  TCCR1A = 0;
+  TCCR1B = _BV(CS11);
+  attachInterrupt(digitalPinToInterrupt(DIMMER_ZERO_CROSS_PIN), onPumpZeroCross, RISING);
+}
+
 void setPumpLevel(uint8_t level) {
-  noInterrupts();
-  Dimm_value(PUMP_DIMMER, level);
-  interrupts();
-  pumpDimmerLevel = level;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    pumpDimmerLevel = level;
+    if (level == 0) {
+      TIMSK1 = 0;
+      digitalWrite(DIMMER_GATE_PIN, LOW);
+    }
+  }
 }
 
 void applyPumpPercent(uint8_t percent) {
   const uint8_t level = powerPercentToDimmerLevel(percent);
   const int16_t delta = (int16_t)level - (int16_t)pumpDimmerLevel;
-  if (delta >= DIMMER_HYSTERESIS || delta <= -DIMMER_HYSTERESIS || percent == PUMP_OFF_PCT) {
-    // OFF always forces level 0 (bypass hysteresis so stop is immediate).
-    if (percent == PUMP_OFF_PCT) {
-      setPumpLevel(0);
-    } else {
-      setPumpLevel(level);
-    }
+  if (delta >= DIMMER_HYSTERESIS || delta <= -DIMMER_HYSTERESIS ||
+      (level == 0 && delta != 0)) {
+    setPumpLevel(level);
   }
 }
 
@@ -594,12 +634,14 @@ void enforcePumpAuthority() {
 // ---------------------------------------------------------------------------
 // Descale heater gates (FR-006 / contracts/descale-fsm.md)
 // ---------------------------------------------------------------------------
+// Active program states are contiguous in MachineState; HOLD is only the entry gesture.
+bool descaleProgramActive() {
+  return machineState >= DESCALE_PREP && machineState <= DESCALE_REFILL_WATER;
+}
+
 // True for any DESCALE_* program/hold state (FR-014 / T010 fault abort scope).
 bool isDescaleMachineState() {
-  return machineState == DESCALE_HOLD || machineState == DESCALE_PREP ||
-         machineState == DESCALE_PHASE1 || machineState == DESCALE_REFILL ||
-         machineState == DESCALE_WAIT_RINSE || machineState == DESCALE_PHASE2 ||
-         machineState == DESCALE_REFILL_WATER;
+  return machineState == DESCALE_HOLD || descaleProgramActive();
 }
 
 // DESCALE_HOLD: не викликати force-off — штатний еспресо-ПІ (countdown).
@@ -728,7 +770,7 @@ void showFaultOled() {
 }
 
 void sendToPanel(const char *code);  // defined with panel UART section
-void handleServiceDc0();               // USB + descale phase-2 success (FR-013)
+void clearDecalcTimer();               // USB + descale phase-2 success (FR-013)
 
 // Latched FAULT: heater OFF, pump 0, OLED fault. Exit v1 = power cycle only.
 // T022 / quickstart S6 / SC fault stop: abort active flush/brew/steam panel
@@ -746,6 +788,7 @@ void enterFault() {
     return;
   }
 
+  const bool programInterrupted = descaleProgramActive();
   // Abort active portion / steam flow / descale program before latching.
   if (machineState == COLD_FLUSH) {
     sendToPanel("P10");
@@ -767,6 +810,7 @@ void enterFault() {
   digitalWrite(HEATER_PIN, LOW);
   heaterGateOn = false;
   setPumpPercent(PUMP_OFF_PCT);
+  if (programInterrupted) sendToPanel(dcLatched ? "DC1" : "DCX");
   resetReadyHold();
   showFaultOled();
   Serial.println(F("# FAULT latched — power cycle to clear"));
@@ -977,8 +1021,7 @@ void updateTemperature(unsigned long now) {
   if (!isnan(tempBlockC) && tempBlockC < 0.1f && zeroTempStreak < 255) {
     zeroTempStreak++;
     if (zeroTempStreak == 4) {
-      Serial.println(F("# WARN Tt=0.0 — перевір CS термопари бачка (A2) = HIGH "
-                       "і CS термоблоку (D11)"));
+      Serial.println(F("# Tt=0: check CS A2/D11"));
     }
   } else if (tempBlockC >= 0.1f) {
     zeroTempStreak = 0;
@@ -1116,66 +1159,52 @@ void showSteamOled() {
   display.display();
 }
 
-void printSteamButtonInstruction(uint8_t y) {
-  printOledLine(y, F("натисніть кнопку Пар"));
+// Start each OLED row at its original coordinates. Serial uses the same text.
+void printDescaleLine(Print &out, uint8_t row, const __FlashStringHelper *text) {
+  if (&out == &display) {
+    display.setCursor(0, row * 8);
+  } else if (row > 0) {
+    out.println();
+  }
+  out.print(text);
 }
 
-// T009 / FR-017: DescaleUiPrompt → UA Flash lines (data-model.md).
-// Y = 0/8/16/24 (4 rows @ size 1 on 128×32). FSM refresh rules → T012+.
-// countdownSec: remaining whole seconds for COUNTDOWN only.
-void showDescaleUiPrompt(DescaleUiPrompt id, unsigned int countdownSec) {
-  if (!displayOk) {
-    return;
-  }
-
-  display.clearDisplay();
-
+void printDescalePrompt(Print &out, DescaleUiPrompt id) {
+  const __FlashStringHelper *steamButton = F("натисніть кнопку Пар");
   switch (id) {
     case DESCALE_UI_COUNTDOWN:
-      // «Режим декальцинації через N сек»
-      printOledLine(0, F("Режим декальцинації"));
-      printOledLine(8, F("через "));
-      display.print(countdownSec);
-      display.print(F(" сек"));
+      printDescaleLine(out, 0, F("Режим декальцинації"));
+      printDescaleLine(out, 1, F("через "));
+      out.print(lastDescaleCountdownSec);
+      out.print(F(" сек"));
       break;
-
     case DESCALE_UI_HANDLE_CLOSED:
-      printOledLine(0, F("Відкрийте ручку пари"));
+      printDescaleLine(out, 0, F("Відкрийте ручку пари"));
       break;
-
     case DESCALE_UI_PHASE1_RUN:
     case DESCALE_UI_PHASE2_RUN:
-      printOledLine(0, F("Виконується"));
-      printOledLine(8, F("декальцинація:"));
-      printOledLine(16, id == DESCALE_UI_PHASE1_RUN ? F("фаза очистки") : F("фаза промивання"));
+      printDescaleLine(out, 0, F("Виконується"));
+      printDescaleLine(out, 1, F("декальцинація:"));
+      printDescaleLine(out, 2, id == DESCALE_UI_PHASE1_RUN ? F("фаза очистки") : F("фаза промивання"));
       break;
-
     case DESCALE_UI_PREP:
-      printOledLine(0, F("Залийте 1 л очисника,"));
-      printOledLine(8, F("відкрийте ручку та"));
-      printSteamButtonInstruction(16);
+      printDescaleLine(out, 0, F("Залийте 1 л очисника,"));
+      printDescaleLine(out, 1, F("відкрийте ручку та"));
+      printDescaleLine(out, 2, steamButton);
       break;
-
     case DESCALE_UI_REFILL:
-      printOledLine(0, F("Долийте очисник і"));
-      printSteamButtonInstruction(8);
+      printDescaleLine(out, 0, F("Долийте очисник і"));
+      printDescaleLine(out, 1, steamButton);
       break;
-
     case DESCALE_UI_WAIT_RINSE:
-      printOledLine(0, F("Залийте 1 л води та"));
-      printSteamButtonInstruction(8);
+      printDescaleLine(out, 0, F("Залийте 1 л води та"));
+      printDescaleLine(out, 1, steamButton);
       break;
-
     case DESCALE_UI_REFILL_WATER:
-      printOledLine(0, F("Долийте воду і"));
-      printSteamButtonInstruction(8);
-      break;
-
-    default:
+      printDescaleLine(out, 0, F("Долийте воду і"));
+      printDescaleLine(out, 1, steamButton);
       break;
   }
-
-  display.display();
 }
 
 // T012 / FR-003: whole seconds remaining until DESCALE_HOLD_ENTER_MS (ceil).
@@ -1191,57 +1220,51 @@ unsigned int descaleHoldCountdownSec(unsigned long now) {
   return (unsigned int)((remainingMs + 999UL) / 1000UL);
 }
 
-// Map DESCALE_* → prompt id. HOLD countdown N is computed by callers (T012).
+// Map DESCALE_* to the prompt for both OLED and USB Serial.
 // Returns false if state has no static prompt (e.g. HOLD before countdown).
-bool showDescaleOledForState(unsigned int countdownSec) {
+bool showDescalePromptForState(bool logPrompt) {
+  DescaleUiPrompt id;
   switch (machineState) {
     case DESCALE_HOLD:
       if (!descaleHoldGesture.countdownVisible) {
         return false;
       }
-      showDescaleUiPrompt(DESCALE_UI_COUNTDOWN, countdownSec);
-      return true;
+      id = DESCALE_UI_COUNTDOWN;
+      break;
     case DESCALE_PREP:
-      // T014: HANDLE_CLOSED overlay until open-handle B3 starts PHASE1.
-      if (descaleHandleClosedPrompt) {
-        showDescaleUiPrompt(DESCALE_UI_HANDLE_CLOSED, 0);
-      } else {
-        showDescaleUiPrompt(DESCALE_UI_PREP, 0);
-      }
-      return true;
+      id = DESCALE_UI_PREP;
+      break;
     case DESCALE_PHASE1:
-      showDescaleUiPrompt(DESCALE_UI_PHASE1_RUN, 0);
-      return true;
+      id = DESCALE_UI_PHASE1_RUN;
+      break;
     case DESCALE_REFILL:
-      // T021: HANDLE_CLOSED overlay until open-handle B3 resumes PHASE1.
-      if (descaleHandleClosedPrompt) {
-        showDescaleUiPrompt(DESCALE_UI_HANDLE_CLOSED, 0);
-      } else {
-        showDescaleUiPrompt(DESCALE_UI_REFILL, 0);
-      }
-      return true;
+      id = DESCALE_UI_REFILL;
+      break;
     case DESCALE_WAIT_RINSE:
-      // T022: HANDLE_CLOSED overlay until open-handle B3 starts PHASE2.
-      if (descaleHandleClosedPrompt) {
-        showDescaleUiPrompt(DESCALE_UI_HANDLE_CLOSED, 0);
-      } else {
-        showDescaleUiPrompt(DESCALE_UI_WAIT_RINSE, 0);
-      }
-      return true;
+      id = DESCALE_UI_WAIT_RINSE;
+      break;
     case DESCALE_PHASE2:
-      showDescaleUiPrompt(DESCALE_UI_PHASE2_RUN, 0);
-      return true;
+      id = DESCALE_UI_PHASE2_RUN;
+      break;
     case DESCALE_REFILL_WATER:
-      // T025: HANDLE_CLOSED overlay until open-handle B3 resumes PHASE2.
-      if (descaleHandleClosedPrompt) {
-        showDescaleUiPrompt(DESCALE_UI_HANDLE_CLOSED, 0);
-      } else {
-        showDescaleUiPrompt(DESCALE_UI_REFILL_WATER, 0);
-      }
-      return true;
+      id = DESCALE_UI_REFILL_WATER;
+      break;
     default:
       return false;
   }
+  if (descaleHandleClosedPrompt) {
+    id = DESCALE_UI_HANDLE_CLOSED;
+  }
+  if (logPrompt) {
+    printDescalePrompt(Serial, id);
+    Serial.println();
+  }
+  if (displayOk) {
+    display.clearDisplay();
+    printDescalePrompt(display, id);
+    display.display();
+  }
+  return true;
 }
 
 void updateOled(unsigned long now) {
@@ -1251,10 +1274,16 @@ void updateOled(unsigned long now) {
        machineState == COLD_FLUSH || machineState == BREW_2);
   const unsigned long interval =
       brewDisplay ? BREW_DISPLAY_INTERVAL_MS : OLED_INTERVAL_MS;
-  if (!displayOk || now - lastOledMs < interval) {
+  if (now - lastOledMs < interval) {
     return;
   }
+  // Descale transitions, button prompts and new countdown seconds force a refresh.
+  const bool logDescalePrompt = lastOledMs == 0;
   lastOledMs = now;
+
+  if (showDescalePromptForState(logDescalePrompt) || !displayOk) {
+    return;
+  }
 
   if (machineState == FAULT) {
     showFaultOled();
@@ -1262,7 +1291,8 @@ void updateOled(unsigned long now) {
   }
 
   // T090 / FR-034 / SC-017: do not use legacy 006-style idle layout for these.
-  if (machineState == ESPRESSO_HEAT || machineState == ESPRESSO_READY) {
+  if (machineState == ESPRESSO_HEAT || machineState == ESPRESSO_READY ||
+      machineState == DESCALE_HOLD) {  // Espresso metrics until the countdown starts.
     showEspressoMetricsOled(true);
     return;
   }
@@ -1281,21 +1311,6 @@ void updateOled(unsigned long now) {
   if (machineState == STEAM_HEAT || machineState == STEAM_READY ||
       machineState == STEAM_FLOW || machineState == STEAM_COOL) {
     showSteamOled();
-    return;
-  }
-
-  // T012 / FR-003: DESCALE_HOLD — espresso metrics until prompt, then countdown N.
-  if (machineState == DESCALE_HOLD) {
-    if (descaleHoldGesture.countdownVisible) {
-      showDescaleUiPrompt(DESCALE_UI_COUNTDOWN, descaleHoldCountdownSec(now));
-    } else {
-      showEspressoMetricsOled(true);
-    }
-    return;
-  }
-
-  // T009 / T014: other DESCALE_* static prompts (+ HANDLE_CLOSED in PREP)
-  if (showDescaleOledForState(0)) {
     return;
   }
 
@@ -1475,15 +1490,14 @@ void enterSteam() {
 
 // FR-006 / SC-002 / T018: BREW_2 espresso profile — PREINFUSE → PAUSE → FLOW.
 // During PREINFUSE/PAUSE ignore pot A0; FLOW tracks live potPumpPercent.
-// Guard: if brewPhaseStartMs was stamped with millis() after loop's `now`
-// (B2 handled earlier in the same iteration), unsigned (now - start)
-// would underflow and skip the phase in ~0 ms — hence the now < start check.
+// loop() samples now after processing button frames. Unsigned subtraction
+// also measures the phase correctly across millis() rollover.
 void updateBrewPhases(unsigned long now) {
   switch (brewPhase) {
     case BREW_PHASE_PREINFUSE:
       // Hold fixed PREINFUSION_PCT (pot ignored).
       setPumpPercent(PREINFUSION_PCT);
-      if (now >= brewPhaseStartMs && (now - brewPhaseStartMs) >= PREINFUSION_MS) {
+      if (now - brewPhaseStartMs >= PREINFUSION_MS) {
         brewPhase = BREW_PHASE_PAUSE;
         brewPhaseStartMs = now;
         setPumpPercent(PUMP_OFF_PCT);
@@ -1493,7 +1507,7 @@ void updateBrewPhases(unsigned long now) {
     case BREW_PHASE_PAUSE:
       // Hold pump off for PREINFUSION_PAUSE_MS (pot ignored).
       setPumpPercent(PUMP_OFF_PCT);
-      if (now >= brewPhaseStartMs && (now - brewPhaseStartMs) >= PREINFUSION_PAUSE_MS) {
+      if (now - brewPhaseStartMs >= PREINFUSION_PAUSE_MS) {
         brewPhase = BREW_PHASE_FLOW;
         brewPhaseStartMs = now;
         setPumpPercent(potPumpPercent);
@@ -1538,12 +1552,13 @@ void enterDescalePrep() {
       DESCALE_SESSION_NONE, 0UL, DESCALE_PULSE_PHASE_ON, 0UL, 0UL, false,
   };
   setPumpPercent(PUMP_OFF_PCT);
-  // descale-fsm MAY: neutralize brew/steam LEDs once so DC1 stays visible.
+  // Reset steam indicators before showing the active program.
   sendToPanel("SS0");
   sendToPanel("HS0");
   sendToPanel("LT0");
   // Heater force-off via descaleHeaterForceOff() once state is PREP (FR-004).
   machineState = DESCALE_PREP;
+  sendToPanel("DC2");
   lastOledMs = 0;  // force OLED PREP «Залийте 1 л очисника…»
 }
 
@@ -1639,7 +1654,7 @@ void enterDescaleRefillWater() {
 
 // T024 / T026 / FR-012a, FR-013, SC-005: phase-2 volume ≥ DESCALE_PHASE_VOLUME_ML
 // (or no-flow ON with volume already ≥ target) → success. Pump 0; shared clear
-// identical to USB DC0 via handleServiceDc0() (sendToPanel("DC0") + dcLatched=false
+// via clearDecalcTimer() after the panel success frame (dcLatched=false
 // + accumulatedOnSeconds=0 + EEPROM) synchronously so latency ≪
 // DESCALE_DC0_MAX_LATENCY_MS; then coolOrReady() → espresso heat-or-ready
 // (TARGET_ESPRESSO / STEAM_COOL→ready — not steam target).
@@ -1651,7 +1666,8 @@ void completeDescalePhase2Success() {
       DESCALE_SESSION_NONE, 0UL, DESCALE_PULSE_PHASE_ON, 0UL, 0UL, false,
   };
   // FR-013 / SC-005: same DecalcTimer clear as USB path (sync ≪ DESCALE_DC0_MAX_LATENCY_MS).
-  handleServiceDc0();
+  sendToPanel("DC0");
+  clearDecalcTimer();
   coolOrReady();
 }
 
@@ -1683,7 +1699,7 @@ void onPanelButton(char code) {
 
   switch (machineState) {
     case ESPRESSO_READY:
-      if (code == '1') {
+      if (code == '1' && B1_COLD_FLUSH_ENABLED) {
         startColdFlush();
       } else if (code == '2') {
         startBrew2();
@@ -1900,8 +1916,7 @@ void updateMachineState(unsigned long now) {
       // updateHeaterControl. Timeout → P10 / ESPRESSO_READY (early B1 = T067).
       setTargetMode(TARGET_ESPRESSO);
       setPumpPercent(COLD_FLUSH_PCT);
-      if (now >= brewPhaseStartMs &&
-          (now - brewPhaseStartMs) >= COLD_FLUSH_MS) {
+      if (now - brewPhaseStartMs >= COLD_FLUSH_MS) {
         stopColdFlush();
       }
       break;
@@ -2237,6 +2252,8 @@ void handlePanelByte(char c) {
       // (contracts/panel-hold-uart.md). Unknown codes → USB log only.
       if (linkLen == 2 && linkBuf[0] == 'B' &&
           (linkBuf[1] == '1' || linkBuf[1] == '2' || linkBuf[1] == '3')) {
+        Serial.print(F("← panel "));
+        Serial.println(linkBuf);
         onPanelButton(linkBuf[1]);
       } else if (linkLen == 2 && linkBuf[0] == 'R' && linkBuf[1] == '3') {
         onPanelSteamRelease();
@@ -2329,7 +2346,7 @@ void updateDecalcUptime(unsigned long now) {
   // Latch + panel frame only — does not change MachineState (SC-008).
   // Also covers boot with EEPROM already past interval and latch cleared.
   if (!dcLatched && accumulatedOnSeconds >= DECALC_INTERVAL_S) {
-    sendToPanel("DC1");
+    if (!descaleProgramActive()) sendToPanel("DC1");
     dcLatched = true;
     secondsSinceDecalcSave = 0;
     saveDecalcToEeprom();
@@ -2349,18 +2366,17 @@ void updateDecalcUptime(unsigned long now) {
 // descaling program (no MachineState change here). FR-013 success reuses this.
 // FR-014: interrupt / FAULT / power cycle MUST NOT call this — only the two
 // callers below (USB handleServiceLine, completeDescalePhase2Success).
-void handleServiceDc0() {
-  sendToPanel("DC0");
+void clearDecalcTimer() {
   dcLatched = false;
   accumulatedOnSeconds = 0;
   secondsSinceDecalcSave = 0;
   saveDecalcToEeprom();
-  Serial.println(F("# service DC0: cleared latch + EEPROM accumulator"));
+  Serial.println(F("# DC0 timer cleared"));
 }
 
 // Optional stand force: send DC1 and latch even if already latched.
 void handleServiceDc1() {
-  sendToPanel("DC1");
+  if (!descaleProgramActive()) sendToPanel("DC1");
   dcLatched = true;
   secondsSinceDecalcSave = 0;
   saveDecalcToEeprom();
@@ -2370,7 +2386,8 @@ void handleServiceDc1() {
 void handleServiceLine(const char *cmd) {
   // FR-019 / T027: USB "DC0\n" → clear only (same as 001); does not start descale.
   if (strcmp(cmd, "DC0") == 0) {
-    handleServiceDc0();
+    if (!descaleProgramActive()) sendToPanel("DC0");
+    clearDecalcTimer();
     return;
   }
   if (strcmp(cmd, "DC1") == 0) {
@@ -2451,17 +2468,7 @@ void setup() {
   resetFlowPulses();
   loadDecalcFromEeprom();
 
-  // Диммер: Zero-Cross = D2 (всередині бібліотеки), GATE = D3.
-  // Переривання вимкнені на час ініціалізації: інакше перший zero-cross може
-  // прийти до того, як бібліотека отримає валідний pin (масив sort_vals
-  // заповнюється лише в Dimmer_init_end).
-  noInterrupts();
-  Dimmer_init_begin();
-  Dimmer_pin_assign(PUMP_DIMMER, DIMMER_GATE_PIN);
-  Dimmer_init_end();
-  Dimm_value(PUMP_DIMMER, 0);
-  interrupts();
-  pumpDimmerLevel = 0;
+  setupPumpDimmer();
 
   // OLED: шина I2C. Adafruit_SSD1306 сама викликає Wire.begin() і тримає
   // 400 кГц під час передачі кадру (128×32 ≈ 512 байт ≈ 12 мс).
@@ -2480,7 +2487,7 @@ void setup() {
   delay(MAX6675_BOOT_DELAY_MS);  // перша конверсія MAX6675 після живлення
 
   Serial.println(F("# EC685 main brew logic + panel UART"));
-  Serial.println(F("# USB service: DC0 (clear); optional DC1 (force latch)"));
+  Serial.println(F("# USB: DC0 clear, DC1 force"));
 
   const unsigned long now = millis();
   lastBlockTempMs = now;
@@ -2517,6 +2524,7 @@ void setup() {
 
   // Power-on → ESPRESSO_HEAT (немає COLD_START): activeTargetC уже з espresso pot (setTargetMode вище)
   machineState = ESPRESSO_HEAT;
+  sendToPanel(dcLatched ? "DC1" : "DCX");
   sendToPanel("HE1");  // FR-001/FR-002: одразу на панель
 }
 

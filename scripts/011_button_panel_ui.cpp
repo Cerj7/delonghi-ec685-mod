@@ -8,14 +8,14 @@
 //   Pin2 → D8    аноди LED1 / LED2 + спільний вузол кнопок (через діод)
 //   Pin3 → D9    катоди LED1 / LED3
 //   Pin4 → D10   катоди LED2 / LED4 + приймач «пар»
-//   Pin5 → D4    приймач «1 еспресо»
+//   Pin5 → D11    приймач «1 еспресо»
 //   Pin6 → D12   приймач «2 еспресо» / джерело для «пар»
 //
 // Двобічний UART з основною Nano (контракт — docs/button-panel-protocol.md):
 //   D6 TX → D9 основної,  D5 RX ← D8 основної,  19200 8N1
 //   Панель → основна: B1 / B2 / B3  (фронт натискання);
 //                     R3            (фронт відпускання «пар»; B1/B2 без release)
-//   Основна → панель: HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC0
+//   Основна → панель: HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC2 DC0 DCX
 //   Hold 1 с / 10 с вимірює лише основна — панель не шле H3/D3.
 //
 // LED: початково всі вимкнені. Кілька LED одночасно — мультиплексування
@@ -38,7 +38,7 @@ const uint8_t PIN_BOARD_1 = 7;
 const uint8_t PIN_BOARD_2 = 8;
 const uint8_t PIN_BOARD_3 = 9;
 const uint8_t PIN_BOARD_4 = 10;
-const uint8_t PIN_BOARD_5 = 4;
+const uint8_t PIN_BOARD_5 = 11;
 const uint8_t PIN_BOARD_6 = 12;
 
 const uint8_t LINK_RX_PIN = 5;    // D5 ← D8 основної
@@ -95,7 +95,7 @@ bool     brewing1 = false;
 bool     brewing2 = false;
 bool     steamHeating = false;
 bool     steamSupplying = false;
-bool     descalingNeeded = false;
+LedVis   descaleIndicator = LED_OFF;
 
 bool     buttonState[BTN_COUNT];
 uint8_t  pressStreak[BTN_COUNT];
@@ -243,11 +243,7 @@ void applyLedMux() {
 
 void refreshLed4() {
   const bool blocked = brewing1 || brewing2 || steamHeating || steamSupplying;
-  if (descalingNeeded && !blocked) {
-    ledMode[LED_4] = LED_BLINK;
-  } else {
-    ledMode[LED_4] = LED_OFF;
-  }
+  ledMode[LED_4] = (descaleIndicator == LED_BLINK && blocked) ? LED_OFF : descaleIndicator;
 }
 
 void setEspressoLeds(LedVis mode) {
@@ -427,10 +423,13 @@ void executeLinkCommand(const char *cmd) {
     ledMode[LED_3] = LED_OFF;
     refreshLed4();
   } else if (strcmp(cmd, "DC1") == 0) {
-    descalingNeeded = true;
+    descaleIndicator = LED_BLINK;
     refreshLed4();
-  } else if (strcmp(cmd, "DC0") == 0) {
-    descalingNeeded = false;
+  } else if (strcmp(cmd, "DC2") == 0) {
+    descaleIndicator = LED_SOLID;
+    refreshLed4();
+  } else if (strcmp(cmd, "DC0") == 0 || strcmp(cmd, "DCX") == 0) {
+    descaleIndicator = LED_OFF;
     refreshLed4();
   } else {
     Serial.print(F("невідома команда: "));
@@ -511,10 +510,10 @@ void printStatus() {
   Serial.print(F(" steamS="));
   Serial.print(steamSupplying ? 1 : 0);
   Serial.print(F(" descale="));
-  Serial.println(descalingNeeded ? 1 : 0);
+  Serial.println(descaleIndicator == LED_SOLID ? 2 : descaleIndicator == LED_BLINK ? 1 : 0);
 }
 
 void printHelp() {
-  Serial.println(F("Лінк 19200: B1/B2/B3 + R3(пар) → основна; ← HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC0"));
+  Serial.println(F("Лінк 19200: B1/B2/B3 + R3(пар) → основна; ← HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC2 DC0 DCX"));
   Serial.println(F("USB: ті самі коди (локально) | S — статус | ? — довідка"));
 }

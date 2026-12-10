@@ -7,10 +7,10 @@
 | State | Entry actions | Invariants |
 | --- | --- | --- |
 | `DESCALE_HOLD` | Запам’ятати `pressMs`; опційно приглушити звичайну обробку short-`B3` | Помпа 0 %; ТЕН = штатний еспресо-ПІ (не force-off лише через hold) |
-| `DESCALE_PREP` | OLED prep; reset session flags | ТЕН 0 %; помпа 0 % |
+| `DESCALE_PREP` | Надіслати `DC2` (LED4 постійно); OLED prep; reset session flags | ТЕН 0 %; помпа 0 % |
 | `DESCALE_PHASE1` | `phasePulses=0` (або resume після refill — **не** нулити); старт pulse ON **одразу**; уставка ТЕНа `DESCALE_PHASE1_TEMP_C` | ПІ → 53 °C; імпульси phase1 @ `DESCALE_PUMP_PCT`; **без** temp-gate |
 | `DESCALE_REFILL` | Помпа 0; OLED refill; **зберегти** `phasePulses`; ТЕН OFF | ТЕН 0 % |
-| `DESCALE_WAIT_RINSE` | Помпа 0; OLED rinse prompt; `DC1` **не** скидати; ТЕН OFF | ТЕН 0 % |
+| `DESCALE_WAIT_RINSE` | LED4 продовжує світитися постійно; помпа 0; OLED rinse prompt; `DC1` **не** скидати; ТЕН OFF | ТЕН 0 % |
 | `DESCALE_PHASE2` | `phasePulses=0` (або resume після refill water); старт pulse ON; ТЕН OFF | ТЕН 0 %; імпульси phase2 |
 | `DESCALE_REFILL_WATER` | Помпа 0; OLED refill water; **зберегти** `phasePulses`; **без** `DC0` | ТЕН 0 % |
 

@@ -1,6 +1,6 @@
 # Main Brew Logic (`scripts/013_main_brew_logic.cpp`)
 
-Прошивка основної Arduino Nano: відтворення штатної поведінки DeLonghi EC685 (розігрів → холодний пролив `B1` → еспресо `B2` з преінфузією → пар → охолодження → нагадування декальцинації). База — ПІ/диммер/OLED з [`006_thermoblock_pi_heater.cpp`](../scripts/006_thermoblock_pi_heater.cpp); події кнопок і LED — через UART-панель за [`button-panel-protocol.md`](button-panel-protocol.md). Панель `011` **без змін**.
+Прошивка основної Arduino Nano: відтворення штатної поведінки DeLonghi EC685 (розігрів → холодний пролив `B1` → еспресо `B2` з преінфузією → пар → охолодження → нагадування декальцинації). База — ПІ/диммер/OLED з [`006_thermoblock_pi_heater.cpp`](../scripts/006_thermoblock_pi_heater.cpp); події кнопок і LED — через UART-панель за [`button-panel-protocol.md`](button-panel-protocol.md). Для декальцинації оновіть разом основну плату (013) та панель (011).
 
 Специфікація фічі: [`specs/001-main-brew-logic/`](../specs/001-main-brew-logic/) (`spec.md`, `plan.md`, `contracts/`, `quickstart.md`).
 
@@ -14,13 +14,32 @@
 | --- | --- |
 | Призначення | FSM режимів на основній платі + лінк до панелі `011` |
 | База апаратки | як `006` (ТЕН `D4`, диммер, MAX6675, OLED, потенціометри) |
-| Панель | `SoftwareSerial` на `D8`/`D9` @ `19200` (як `012`); прошивка `011` незмінна |
+| Панель | `NeoSWSerial` на `D8`/`D9` @ `19200`; панель `011` підтримує `R3` та `DC2` |
 | Параметри | секція **Tunables** на початку скетчу |
 | Watchdog | 2 с (як у `006`) |
 | USB | `115200` — показники з підписами та сервісні команди `DC0`/`DC1` |
 | FAULT | ТЕН OFF, помпа 0; вихід лише power cycle |
 
+У `013` перехід через нуль на D2 запускає фазову затримку Timer1. Два переривання порівняння формують фронти імпульсу на D3, тож основна Nano може приймати біти панелі протягом імпульсу. Команда помпи 0 % скасовує заплановане перемикання і виставляє D3 у LOW.
+
+Для перевірки зупинки відкрийте USB Serial основної плати на 115200. Після готовності (`HE0`) два окремі натискання «2 еспресо» мають дати `← panel B2` / `→ panel P21`, а потім `← panel B2` / `→ panel P20`. Якщо після `P20` прийде зайвий `← panel B1`, помпа має залишитися на `P_now=0%`. До ремонту панелі запуск промиву вимкнено через `B1_COLD_FLUSH_ENABLED = false` у `013`. Щоб повернути промив, встановіть `true` і перепрошийте основну плату.
+
 ---
+
+## Компактна збірка для Nano
+
+З кореня репозиторію, з установленими бібліотеками скетчу та Arduino AVR Boards, можна зібрати той самий `013` з оптимізацією розміру. Для NeoSWSerial потрібен увімкнений `NEOSWSERIAL_EXTERNAL_PCINT` (див. заголовок скетчу).
+
+```bash
+sketch_dir=$(mktemp -d)
+mkdir "$sketch_dir/main"
+cp scripts/013_main_brew_logic.cpp "$sketch_dir/main/main.ino"
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328 \
+  --build-property 'compiler.c.elf.extra_flags=-mcall-prologues -Wl,--relax' \
+  --output-dir "$sketch_dir/output" "$sketch_dir/main"
+```
+
+На Arduino AVR Boards 1.8.8 стандартна збірка займає 29 544 байти flash, компактна — 28 644 із 30 720. Обидві використовують 894 байти статичної SRAM. Прапорці дозволяють AVR GCC повторно використовувати код входу й виходу з функцій і компонувальнику скорочувати переходи. Коментарі у flash не потрапляють.
 
 ## Піни: відмінності від `006`
 
@@ -50,7 +69,7 @@ POWER_ON → HE1 → ESPRESSO_HEAT  // PI: heat-up; target = pot A1 (85…105 °
                  │ ready(Tt ≥ target−READY_BAND_C, READY_HOLD_MS; no upper)
                  ▼
             ESPRESSO_READY (HE0)  // PI: base; OLED same FR-034 (incl. after P10/P20/LT0)
-                 ├─ B1 → COLD_FLUSH (P11): COLD_FLUSH_MS @ COLD_FLUSH_PCT; ТЕН OFF
+                 ├─ B1 (якщо B1_COLD_FLUSH_ENABLED) → COLD_FLUSH (P11): COLD_FLUSH_MS @ COLD_FLUSH_PCT; ТЕН OFF
                  │     OLED: "Cold flush N s" (countdown; FR-033)
                  │     stop: timeout або B1 → P10 → ESPRESSO_READY; ignore B2/B3
                  ├─ B2 → BREW_2 (P21): PREINFUSE → PAUSE → FLOW; stop B2 → P20
@@ -81,7 +100,7 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 
 Ключові правила:
 
-- `B1` з `ESPRESSO_READY` = **холодний пролив** (`COLD_FLUSH`), не еспресо; єдине еспресо — `B2` / `BREW_2`. Flush не стартує з `BREW_2` / `STEAM_HEAT` / `STEAM_FLOW` / `STEAM_COOL`; у `HS0`/`SS*` `B1` = steam-exit, не flush.
+- При `B1_COLD_FLUSH_ENABLED=true` кнопка `B1` з `ESPRESSO_READY` запускає **холодний пролив** (`COLD_FLUSH`), не еспресо; єдине еспресо — `B2` / `BREW_2`. Flush не стартує з `BREW_2` / `STEAM_HEAT` / `STEAM_FLOW` / `STEAM_COOL`; у `HS0`/`SS*` `B1` = steam-exit, не flush.
 - Під час `COLD_FLUSH` чужі кнопки (`B2`/`B3`) ігнор; під час `BREW_2` — `B1`/`B3`.
 - Вихід з пару **лише** `B1`/`B2` у `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` → `coolOrReady()` → `LT1`. `B3` у цих станах **ігнор** (не cancel, не `SS1`). У `STEAM_COOL` `B3` = `enterSteam()`; `B1`/`B2` ігнор.
 - Idle-автовихід вимкнено: `STEAM_IDLE_EXIT_MS=0` — закрита ручка без кнопок **не** дає `LT1`.
@@ -155,8 +174,8 @@ USB Serial основної: **115200**, кадр = код ≤3 символи +
 
 | Команда | Дія |
 | --- | --- |
-| `DC0` | Надіслати панелі `DC0`, зняти `dcLatched`, обнулити `accumulatedOnSeconds`, зберегти EEPROM |
-| `DC1` | (стенд) Примусово надіслати `DC1`, встановити latch і persist |
+| `DC0` | Поза програмою надіслати панелі `DC0`, зняти `dcLatched`, обнулити `accumulatedOnSeconds`, зберегти EEPROM |
+| `DC1` | (стенд) Поза програмою надіслати `DC1`, встановити latch і persist |
 | інше | Ігнор + лог `# service (unknown) …` |
 
 ### Перегляд показників на ПК
@@ -179,7 +198,9 @@ t_ms=12500 T_now=94.25 C T_tar=95.0 C water_C=21.50 V close Heat=18% flow_pulses
 | `P_tar` | Задана потенціометром A0 потужність помпи, % |
 | `P_now` | Поточна команда помпі, %. Наприклад, під час паузи це 0, навіть якщо уставка A0 вища |
 
-Автоматичний `DC1` з FSM: коли накопичений **uptime** ≥ `DECALC_INTERVAL_S` і ще не latched — один кадр на панель (UI декальцинації на панелі out of scope).
+Автоматичний `DC1` з FSM: коли накопичений **uptime** ≥ `DECALC_INTERVAL_S` і ще не latched — зафіксувати нагадування. Під час програми таймер і USB-сервіс оновлюють нагадування в EEPROM, а LED4 продовжує світитися постійно.
+
+Після повного утримання «Пар» основна плата надсилає `DC2` при вході в підготовку. LED4 світиться постійно протягом обох фаз і всіх пауз. Після успішного промивання `DC0` гасить LED4. Після переривання програми або перезапуску основна плата відновлює індикацію за збереженим нагадуванням: `DC1` для активного, `DCX` для неактивного. `DCX` лише гасить LED4; лічильник у EEPROM зберігається.
 
 ---
 
@@ -245,7 +266,7 @@ ESPRESSO_READY/HEAT --[B3]--> DESCALE_HOLD
 DESCALE_HOLD --[hold ≥ enter]--> DESCALE_PREP
 DESCALE_PREP --[B3 + handle open]--> DESCALE_PHASE1
 DESCALE_PHASE1 ⇄ DESCALE_REFILL          // early no-flow, volume kept
-DESCALE_PHASE1 --[vol ≥ target]--> DESCALE_WAIT_RINSE   // DC1 stays
+DESCALE_PHASE1 --[vol ≥ target]--> DESCALE_WAIT_RINSE   // DC2 stays
 DESCALE_WAIT_RINSE --[B3 + handle open]--> DESCALE_PHASE2
 DESCALE_PHASE2 ⇄ DESCALE_REFILL_WATER    // early no-flow, volume kept; no DC0
 DESCALE_PHASE2 --[vol ≥ target]--> DC0 + coolOrReady()  // espresso path
@@ -301,7 +322,7 @@ Any DESCALE_* --[FAULT / invalid TC / cutoff]--> FAULT   // no DC0
 | No-flow (лише під час ON) | ≥ `DESCALE_PHASE1_NOFLOW_MS` (1000) | ≥ `DESCALE_PHASE2_NOFLOW_MS` (1500) |
 | Early no-flow + vol &lt; target | → `DESCALE_REFILL` (долив очисника) | → `DESCALE_REFILL_WATER` (долив води; **без** `DC0`) |
 | Resume після доливу | `B3` + open → `PHASE1`; `phasePulses` kept; знову 53 °C | `B3` + open → `PHASE2`; `phasePulses` kept; ТЕН лишається 0 % |
-| Vol ≥ target (або no-flow уже при ≥ target) | → `DESCALE_WAIT_RINSE` (**пріоритет** над refill; `DC1` stays) | → success = `DC0` (**пріоритет** над refill) |
+| Vol ≥ target (або no-flow уже при ≥ target) | → `DESCALE_WAIT_RINSE` (**пріоритет** над refill; `DC2` stays) | → success = `DC0` (**пріоритет** над refill) |
 
 No-flow на OFF **не** озброюється (пауза відмочування ≠ «порожній бак»). Свіжий вхід у фазу нулить `phasePulses`; refill resume — ні.
 
@@ -310,7 +331,7 @@ No-flow на OFF **не** озброюється (пауза відмочува�
 `completeDescalePhase2Success()` у `013`:
 
 1. Помпа 0 %; сесія скинута.
-2. Спільний clear як USB-сервіс: `handleServiceDc0()` → `sendToPanel("DC0")` + `dcLatched=false` + `accumulatedOnSeconds=0` + EEPROM save (latency ≪ `DESCALE_DC0_MAX_LATENCY_MS`).
+2. Спільний clear як USB-сервіс: `sendToPanel("DC0")` + `clearDecalcTimer()` + `dcLatched=false` + `accumulatedOnSeconds=0` + EEPROM save (latency ≪ `DESCALE_DC0_MAX_LATENCY_MS`).
 3. `coolOrReady()` → еспресо heat/ready (**не** парова ціль).
 
 `FAULT` / invalid thermocouple / safety cutoff з будь-якого `DESCALE_*` → ТЕН OFF, помпа 0, `FAULT`, **без** `DC0` / без clear DecalcTimer. USB `DC0`/`DC1` лишаються сервісними шляхами `001`.
