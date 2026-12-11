@@ -198,8 +198,8 @@ const long PC_BAUD = 115200;
 const uint8_t LINK_CODE_MAX_LEN = 3;  // Макс. довжина коду панелі (напр. P11)
 
 // --- Калібрування флоуметра ---
-// AB32-S21PO12C-11R (у паспорті ODE — TAB32-S21PO12C-11R): 1925 імп/л.
-const float FLOW_PULSES_PER_ML = 1925.0f / 1000.0f;
+// Контрольний пролив 1 л через встановлений ODE AB32-S21PO12C-11R дав 2855 імпульсів.
+const float FLOW_PULSES_PER_ML = 2855.0f / 1000.0f;
 
 // --- OLED 0.91" 128x32 I2C (SDA=A4, SCL=A5) ---
 #define SCREEN_WIDTH 128

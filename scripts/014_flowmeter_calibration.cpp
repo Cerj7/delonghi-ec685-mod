@@ -12,7 +12,7 @@
 #error "Enable NEOSWSERIAL_EXTERNAL_PCINT in NeoSWSerial.h for panel and flowmeter interrupts"
 #endif
 
-const uint16_t PULSES_PER_LITRE = 1925;  // Номінал ODE AB32-S21PO12C-11R
+const uint16_t PULSES_PER_LITRE = 2855;  // Номінал ODE AB32-S21PO12C-11R за паспортом - 1925
 const uint16_t PUMP_ON_MS = 500;
 const uint16_t PUMP_PAUSE_MS = 1000;
 const uint16_t NO_FLOW_MS = 10000;  // Від старту або останнього імпульсу
