@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """
-Live-графік Tt (термоблок) з Arduino (скетч 004_dual_thermocouple.cpp).
-
-Tw (вода) на графік не йде: оновлюється раз на ~10 с і показується підписом.
-Вікно Tt: останні 60 с. Дані можна зберегти в CSV.
+Live-графік температур термоблока (Tt) і води в бачку (Tw) з прошивки 013.
+Підтримує також діагностичний скетч 004_dual_thermocouple.cpp.
 
 Залежності:
   pip install pyserial matplotlib
@@ -73,7 +71,7 @@ _BACKEND = _configure_matplotlib_backend()
 try:
     import matplotlib.pyplot as plt
     from matplotlib.animation import FuncAnimation
-    from matplotlib.ticker import MultipleLocator
+    from matplotlib.ticker import AutoMinorLocator
 except ImportError:
     print("Потрібен matplotlib: pip install matplotlib", file=sys.stderr)
     sys.exit(1)
@@ -100,11 +98,17 @@ def parse_float(token: str) -> float:
     return float(token)
 
 
+def parse_brew_sample(line: str) -> tuple[int, float, float]:
+    """Зчитати час і обидві виміряні температури з рядка logSerial() прошивки 013."""
+    fields = dict(token.split("=", 1) for token in line.split() if "=" in token)
+    return int(fields["t_ms"]), float(fields["T_now"]), float(fields["water_C"])
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Live plot Tt (thermoblock) from EC685 Arduino")
+    parser = argparse.ArgumentParser(description="Live plot of EC685 thermoblock and tank temperatures")
     parser.add_argument("--port", help="Serial port, e.g. /dev/ttyUSB0 or COM3")
     parser.add_argument("--baud", type=int, default=BAUD)
-    parser.add_argument("--window", type=float, default=WINDOW_S, help="Seconds of history (default 60)")
+    parser.add_argument("--window", type=float, default=WINDOW_S, help="Seconds of history (default %(default)g)")
     parser.add_argument("--save", action="store_true", help="Append all samples to a CSV file")
     parser.add_argument("--outdir", default="logs", help="Directory for CSV when --save")
     parser.add_argument("--list-ports", action="store_true", help="List serial ports and exit")
@@ -137,74 +141,64 @@ def main() -> int:
 
     t_rel = deque()  # секунди від першої точки Tt
     y_tt = deque()
-    t0_ms: float | None = None
-    tw_c = float("nan")
+    y_tw = deque()
+    t0_ms: int | None = None
+    legacy_tw = math.nan
 
     fig, ax = plt.subplots(figsize=(9, 4.5))
-    (line_tt,) = ax.plot([], [], color="#c0392b", lw=1.5, label="Tt thermoblock")
-    ax.set_ylabel("Tt °C")
+    (line_tt,) = ax.plot([], [], color="#c0392b", lw=1.5, label="Tt · термоблок")
+    (line_tw,) = ax.plot([], [], color="#2980b9", lw=1.5, label="Tw · вода в бачку")
+    ax.set_ylabel("Температура, °C")
     ax.set_xlabel("час, с (вікно {:.0f} с)".format(args.window))
     ax.legend(loc="upper right")
-    # Підписи кожні 5 °C (…75, 80, 85…); пунктирна сітка на кожен градус.
-    ax.yaxis.set_major_locator(MultipleLocator(5))
-    ax.yaxis.set_minor_locator(MultipleLocator(1))
+    ax.yaxis.set_minor_locator(AutoMinorLocator())
     ax.grid(True, which="major", axis="y", alpha=0.45)
     ax.grid(True, which="minor", axis="y", linestyle="--", alpha=0.35)
     ax.grid(True, which="major", axis="x", alpha=0.3)
-    tw_text = ax.text(
-        0.01,
-        0.97,
-        "Tw = —",
-        transform=ax.transAxes,
-        va="top",
-        ha="left",
-        fontsize=11,
-        color="#2980b9",
-    )
-    fig.suptitle(f"EC685 Tt — {args.port}")
+    fig.suptitle(f"EC685 — {args.port}")
     fig.tight_layout()
 
     def ingest() -> None:
-        nonlocal t0_ms, tw_c
+        nonlocal t0_ms, legacy_tw
         while ser.in_waiting:
             raw = ser.readline().decode("utf-8", errors="ignore").strip()
             if not raw:
                 continue
 
-            # # Tw,<t_ms>,<Tw_C>
-            if raw.startswith("#"):
-                body = raw[1:].strip()
-                if body.lower().startswith("tw"):
-                    parts = body.split(",")
-                    if len(parts) >= 3:
-                        try:
-                            tw_c = parse_float(parts[2])
-                        except ValueError:
-                            pass
-                continue
-
-            parts = raw.split(",")
-            if len(parts) < 2:
-                continue
             try:
-                t_ms = float(parts[0])
-                tt = parse_float(parts[1])
-            except ValueError:
+                if raw.startswith("t_ms="):
+                    t_ms, tt, tw = parse_brew_sample(raw)
+                elif raw.startswith("# Tw,"):
+                    _, _, value = raw.split(",")
+                    legacy_tw = parse_float(value)
+                    continue
+                elif raw[0].isdigit():
+                    stamp, value = raw.split(",")
+                    t_ms, tt, tw = int(stamp), parse_float(value), legacy_tw
+                else:
+                    continue
+            except (KeyError, ValueError):
                 continue
 
-            if t0_ms is None:
+            # Після перезапуску Nano millis() знову відлічується від нуля.
+            if t0_ms is None or (t_rel and (t_ms - t0_ms) / 1000.0 < t_rel[-1]):
+                t_rel.clear()
+                y_tt.clear()
+                y_tw.clear()
                 t0_ms = t_ms
             rel = (t_ms - t0_ms) / 1000.0
             t_rel.append(rel)
             y_tt.append(tt)
+            y_tw.append(tw)
 
             cutoff = rel - args.window
             while t_rel and t_rel[0] < cutoff:
                 t_rel.popleft()
                 y_tt.popleft()
+                y_tw.popleft()
 
             if csv_writer is not None:
-                tw_out = "" if math.isnan(tw_c) else tw_c
+                tw_out = "" if math.isnan(tw) else tw
                 tt_out = "" if math.isnan(tt) else tt
                 csv_writer.writerow(
                     [int(t_ms), tt_out, tw_out, datetime.now().isoformat(timespec="milliseconds")]
@@ -212,22 +206,18 @@ def main() -> int:
 
     def on_frame(_frame: int):
         ingest()
-        if math.isnan(tw_c):
-            tw_text.set_text("Tw = —")
-        else:
-            tw_text.set_text(f"Tw = {tw_c:.1f} °C")
-
         if not t_rel:
-            return (line_tt,)
+            return line_tt, line_tw
 
         xs = list(t_rel)
         line_tt.set_data(xs, list(y_tt))
+        line_tw.set_data(xs, list(y_tw))
 
         xmin = max(0.0, xs[-1] - args.window)
         xmax = max(args.window, xs[-1])
         ax.set_xlim(xmin, xmax)
 
-        vals = [v for v in y_tt if v == v]
+        vals = [v for series in (y_tt, y_tw) for v in series if math.isfinite(v)]
         if vals:
             pad = max(1.0, (max(vals) - min(vals)) * 0.1)
             # Цілі межі, щоб горизонтальні лінії сітки збігалися з цілими °C.
@@ -237,7 +227,7 @@ def main() -> int:
                 y_hi = y_lo + 1
             ax.set_ylim(y_lo, y_hi)
 
-        return (line_tt,)
+        return line_tt, line_tw
 
     # Тримати посилання на anim до кінця plt.show(), інакше GC знесе анімацію.
     anim = FuncAnimation(fig, on_frame, interval=200, blit=False, cache_frame_data=False)

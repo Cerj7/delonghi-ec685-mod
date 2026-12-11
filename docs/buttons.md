@@ -68,7 +68,7 @@
 | [`scripts/012_main_panel_link.cpp`](../scripts/012_main_panel_link.cpp) | Заглушка основної Nano (прийом/передача) |
 | [`docs/button-panel-ui.md`](button-panel-ui.md) | Опис поведінки `011` і стенда |
 
-Тестери матриці (`007`…`010`) — окремо, див. [`button-panel.md`](button-panel.md).
+Тестери матриці — окремо, див. [`button-panel.md`](button-panel.md).
 
 ---
 
