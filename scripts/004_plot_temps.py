@@ -71,13 +71,13 @@ _BACKEND = _configure_matplotlib_backend()
 try:
     import matplotlib.pyplot as plt
     from matplotlib.animation import FuncAnimation
-    from matplotlib.ticker import AutoMinorLocator
+    from matplotlib.ticker import MultipleLocator
 except ImportError:
     print("Потрібен matplotlib: pip install matplotlib", file=sys.stderr)
     sys.exit(1)
 
 
-WINDOW_S = 120.0
+WINDOW_S = 90.0
 BAUD = 115200
 
 
@@ -151,7 +151,10 @@ def main() -> int:
     ax.set_ylabel("Температура, °C")
     ax.set_xlabel("час, с (вікно {:.0f} с)".format(args.window))
     ax.legend(loc="upper right")
-    ax.yaxis.set_minor_locator(AutoMinorLocator())
+    # Підписи кожні 5 °C (…75, 80, 85…); пунктирна сітка на кожен градус.
+    ax.yaxis.set_major_locator(MultipleLocator(5))
+    ax.yaxis.set_minor_locator(MultipleLocator(1))
+    ax.xaxis.set_major_locator(MultipleLocator(5))
     ax.grid(True, which="major", axis="y", alpha=0.45)
     ax.grid(True, which="minor", axis="y", linestyle="--", alpha=0.35)
     ax.grid(True, which="major", axis="x", alpha=0.3)
