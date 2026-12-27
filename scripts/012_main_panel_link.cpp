@@ -12,10 +12,11 @@
 //
 // USB Serial 115200:
 //   вхід  B1/B2/B3 з панелі — друкується як «BTN …»
+//         R3 — відпускання «пар»; D1/D2/L1/L2 — жести (лише лог)
 //   вихід: наберіть HE1, HE0, P11, … — кадр піде на панель
 //
-// Автосимуляція (команда A): після B1/B2/B3 сама шле типову відповідь
-// з паузами, щоб можна було ганяти стенд однією рукою.
+// Автосимуляція (команда A): лише класифіковані B1/B2/B3 шлють типову
+// відповідь з паузами. R3/D*/L* не стартують пролив. Без таймерів 600/2000.
 
 #include <Arduino.h>
 #include <SoftwareSerial.h>
@@ -93,10 +94,22 @@ void handlePanelByte(char c) {
     if (linkLen > 0) {
       linkBuf[linkLen] = '\0';
 
-      if (linkLen == 2 && linkBuf[0] == 'B') {
+      // Ingress: classified B1/B2/B3 → onButton + auto-reply.
+      // R3 / D1/D2/L1/L2 → USB log only (MUST NOT call onButton).
+      // 2-char D1/D2 vs 3-char DC*: length gate keeps DC* as unknown.
+      if (linkLen == 2 && linkBuf[0] == 'B' &&
+          (linkBuf[1] == '1' || linkBuf[1] == '2' || linkBuf[1] == '3')) {
         Serial.print(F("← панель BTN "));
-        Serial.println(linkBuf[1]);
+        Serial.println(linkBuf);
         onButton(linkBuf[1]);
+      } else if (linkLen == 2 && linkBuf[0] == 'R' && linkBuf[1] == '3') {
+        Serial.print(F("← панель R3 "));
+        Serial.println(linkBuf);
+      } else if (linkLen == 2 &&
+                 (linkBuf[0] == 'D' || linkBuf[0] == 'L') &&
+                 (linkBuf[1] == '1' || linkBuf[1] == '2')) {
+        Serial.print(F("← панель gesture "));
+        Serial.println(linkBuf);
       } else {
         Serial.print(F("← панель (невідомо) "));
         Serial.println(linkBuf);
@@ -115,6 +128,7 @@ void handlePanelByte(char c) {
 }
 
 void onButton(char code) {
+  // Auto-reply / brew simulation: classified B1/B2/B3 only.
   if (!autoReply) return;
 
   switch (code) {
@@ -247,6 +261,7 @@ void executePcCommand(const char *cmd) {
 
 void printHelp() {
   Serial.println(F("Команди на панель: HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC2 DC0 DCX"));
-  Serial.println(F("A — авто-відповіді на B1/B2/B3 (увімк за замовч.) | M — лише ручні"));
+  Serial.println(F("A — авто-відповіді лише на B1/B2/B3 (увімк за замовч.) | M — лише ручні"));
+  Serial.println(F("R3 / D1 D2 L1 L2 — лог подій, без проливу"));
   Serial.println(F("? — довідка | лінк D9←D6, D8→D5, 19200"));
 }

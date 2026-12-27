@@ -4,6 +4,8 @@
 
 Оновлено після clarify 2026-11-15: dual steam targets (120 / 128), pot ranges, OLED layouts; HE1/HE0 FR-034 + shared OLED labels.
 
+Оновлено після clarify 2026-12-27: `B1`/`B2` — одиночні жести після класифікації на панелі; `D1`/`D2`/`L1`/`L2` ігноруються; зупинка проливу `B1`/`B2` ≤ `ESPRESSO_BUTTON_REACT_MAX_MS`.
+
 ## States
 
 ```
@@ -133,17 +135,21 @@ Idle-автовихід: **вимкнено** (`STEAM_IDLE_EXIT_MS=0`).
 
 ## Button matrix (must)
 
-| State | B1 | B2 | B3 |
-| --- | --- | --- | --- |
-| ESPRESSO_HEAT | ignore | ignore | ignore |
-| ESPRESSO_READY | cold flush | brew 2 | enterSteam |
-| COLD_FLUSH | stop early | ignore | ignore |
-| BREW_2 | ignore | stop | ignore |
-| STEAM_HEAT | coolOrReady | coolOrReady | ignore |
-| STEAM_READY | coolOrReady | coolOrReady | ignore |
-| STEAM_FLOW | coolOrReady | coolOrReady | ignore |
-| STEAM_COOL | ignore | ignore | enterSteam |
-| FAULT | ignore | ignore | ignore |
+`B1`/`B2` нижче = одиночний жест після класифікації. `D1`/`D2`/`L1`/`L2` у **будь-якому** стані цієї фічі = ignore (без зміни помпи / режиму / LED).
+
+| State | B1 | B2 | B3 | D1/D2/L1/L2 |
+| --- | --- | --- | --- | --- |
+| ESPRESSO_HEAT | ignore | ignore | ignore | ignore |
+| ESPRESSO_READY | cold flush | brew 2 | enterSteam* | ignore |
+| COLD_FLUSH | stop early | ignore | ignore | ignore |
+| BREW_2 | ignore | stop | ignore | ignore |
+| STEAM_HEAT | coolOrReady | coolOrReady | ignore | ignore |
+| STEAM_READY | coolOrReady | coolOrReady | ignore | ignore |
+| STEAM_FLOW | coolOrReady | coolOrReady | ignore | ignore |
+| STEAM_COOL | ignore | ignore | enterSteam | ignore |
+| FAULT | ignore | ignore | ignore | ignore |
+
+\* На робочій `015` `B3` з heat/ready армує descale-hold (`002`); short steam лишається через `R3`. Матриця `B1`/`B2` не змінюється.
 
 ## Pump authority
 

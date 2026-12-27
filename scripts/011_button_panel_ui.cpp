@@ -13,10 +13,11 @@
 //
 // Двобічний UART з основною Nano (контракт — docs/button-panel-protocol.md):
 //   D6 TX → D9 основної,  D5 RX ← D8 основної,  19200 8N1
-//   Панель → основна: B1 / B2 / B3  (фронт натискання);
-//                     R3            (фронт відпускання «пар»; B1/B2 без release)
+//   Панель → основна: класифіковані B1 / B2 (одиночне), D1 / D2 (подвійне),
+//                     L1 / L2 (довге) для «1»/«2»; B3 / R3 без змін
+//                     (press / release «пар»; B1/B2 без release-коду)
 //   Основна → панель: HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC2 DC0 DCX
-//   Hold 1 с / 10 с вимірює лише основна — панель не шле H3/D3.
+//   Hold 1 с / 10 с «пар» панель не вимірює і не шле H3/D3 — тривалість міряє лише основна.
 //
 // LED: початково всі вимкнені. Кілька LED одночасно — мультиплексування
 // по одному на такт сканування (~5 мс). Мигання — 300 мс on/off.
@@ -53,6 +54,10 @@ const uint16_t BLINK_HALF_MS    = 300;
 const uint16_t DBL_PULSE_MS     = 100;   // довжина одного блиму в парі
 const uint16_t DBL_GAP_MS       = 100;   // пауза між двома блимами
 const uint16_t DBL_PAUSE_MS     = 500;   // пауза перед наступною парою
+// Єдине місце зміни вікна double і порога long (FR-035/039/040/041).
+// Контракт: specs/001-main-brew-logic/contracts/panel-gestures.md
+const uint16_t BTN_DOUBLE_CLICK_MS = 600;   // вікно подвійного натискання «1»/«2»
+const uint16_t BTN_LONG_PRESS_MS   = 2000;  // поріг довгого утримання «1»/«2»
 
 // ─────────────────────────── Таблиці ───────────────────────────
 
@@ -86,9 +91,30 @@ const ButtonDef BUTTONS[BTN_COUNT] = {
   { "ПАР",       '3' },
 };
 
+// Класифікатор жестів лише для «1»/«2» (data-model EspressoGestureClassifier).
+// Вікно/поріг — BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS на початку скетчу.
+// FSM: espressoGestureOnConfirmedPress / OnConfirmedRelease / Tick (T100).
+// handlePress/handleRelease → класифікатор для «1»/«2» (T101).
+// Scan-loop: спочатку фронти, потім tick WAIT_GAP / LONG (T102). «пар» без класифікатора.
+enum EspressoGesturePhase : uint8_t {
+  IDLE,
+  WAIT_SECOND,
+  WAIT_GAP,
+  LONG_LATCH,
+  DOUBLE_LATCH
+};
+
+struct EspressoGestureClassifier {
+  EspressoGesturePhase phase;
+  uint32_t t0Ms;
+};
+
 // ─────────────────────────── Стан ───────────────────────────
 
 SoftwareSerial link(LINK_RX_PIN, LINK_TX_PIN);
+
+static EspressoGestureClassifier espresso1Gesture = { IDLE, 0 };
+static EspressoGestureClassifier espresso2Gesture = { IDLE, 0 };
 
 LedVis   ledMode[LED_COUNT];
 bool     brewing1 = false;
@@ -124,6 +150,10 @@ void handlePress(uint8_t btn);
 void handleRelease(uint8_t btn);
 void sendButtonEvent(uint8_t btn);
 void sendSteamRelease();
+void sendEspressoGestureFrame(char kind, char buttonCode);
+void espressoGestureOnConfirmedPress(EspressoGestureClassifier &g, char buttonCode, uint32_t now);
+void espressoGestureOnConfirmedRelease(EspressoGestureClassifier &g, char buttonCode, uint32_t now);
+void espressoGestureTick(EspressoGestureClassifier &g, char buttonCode, uint32_t now);
 void handleLinkByte(char c);
 void executeLinkCommand(const char *cmd);
 void handlePcSerial();
@@ -150,6 +180,11 @@ void setup() {
     pressStreak[i]   = 0;
     releaseStreak[i] = 0;
   }
+
+  espresso1Gesture.phase = IDLE;
+  espresso1Gesture.t0Ms  = 0;
+  espresso2Gesture.phase = IDLE;
+  espresso2Gesture.t0Ms  = 0;
 
   allPanelHighZ();
 
@@ -179,6 +214,10 @@ void loop() {
   if (now - lastScanMs >= SCAN_INTERVAL_MS) {
     lastScanMs = now;
     scanButtons();   // гасить LED → сканує → applyLedMux()
+    // Спочатку confirmed press/release (scanButtons), потім tick:
+    // друге press у WAIT_GAP встигає дати D* до expiry вікна на тому ж такті.
+    espressoGestureTick(espresso1Gesture, '1', now);
+    espressoGestureTick(espresso2Gesture, '2', now);
   }
 }
 
@@ -321,13 +360,32 @@ void handlePress(uint8_t btn) {
   Serial.print(millis());
   Serial.print(F(" ms] BTN «"));
   Serial.print(BUTTONS[btn].name);
-  Serial.println(F("» → лінк"));
+  Serial.println(F("» підтверджено"));
 
+  // «1»/«2»: класифікатор замість rising-edge B1/B2 (FR-036, panel-gestures.md).
+  if (btn == BTN_ESPRESSO_1) {
+    espressoGestureOnConfirmedPress(espresso1Gesture, '1', millis());
+    return;
+  }
+  if (btn == BTN_ESPRESSO_2) {
+    espressoGestureOnConfirmedPress(espresso2Gesture, '2', millis());
+    return;
+  }
+
+  // «пар»: B3 на press без вимірювання hold (FR-036).
   sendButtonEvent(btn);
 }
 
 void handleRelease(uint8_t btn) {
-  // B1/B2: v1 без обов'язкового release-коду (panel-hold-uart.md)
+  // «1»/«2»: confirmed release у класифікатор; UART B*/D*/L* — лише з FSM.
+  if (btn == BTN_ESPRESSO_1) {
+    espressoGestureOnConfirmedRelease(espresso1Gesture, '1', millis());
+    return;
+  }
+  if (btn == BTN_ESPRESSO_2) {
+    espressoGestureOnConfirmedRelease(espresso2Gesture, '2', millis());
+    return;
+  }
   if (btn != BTN_STEAM) return;
 
   Serial.print(F("["));
@@ -349,6 +407,73 @@ void sendSteamRelease() {
   link.write('R');
   link.write('3');
   link.write('\n');
+}
+
+// Кадр жестів «1»/«2»: B*/D*/L* — 2 символи + '\n'. Контракт panel-gestures.md.
+void sendEspressoGestureFrame(char kind, char buttonCode) {
+  link.write(kind);
+  link.write(buttonCode);
+  link.write('\n');
+}
+
+// Per-button FSM. Порівняння лише з BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS.
+// Press/release підключені з handlePress/handleRelease (T101).
+// WAIT_GAP / LONG без нового фронту — espressoGestureTick після scanButtons (T102).
+void espressoGestureOnConfirmedPress(EspressoGestureClassifier &g, char buttonCode, uint32_t now) {
+  if (g.phase == WAIT_GAP) {
+    const uint32_t elapsed = now - g.t0Ms;
+    if (elapsed <= BTN_DOUBLE_CLICK_MS) {
+      sendEspressoGestureFrame('D', buttonCode);
+      g.phase = DOUBLE_LATCH;
+      return;
+    }
+    sendEspressoGestureFrame('B', buttonCode);
+    g.phase = IDLE;
+  }
+
+  if (g.phase == IDLE) {
+    g.t0Ms = now;
+    g.phase = WAIT_SECOND;
+  }
+}
+
+void espressoGestureOnConfirmedRelease(EspressoGestureClassifier &g, char buttonCode, uint32_t now) {
+  if (g.phase == WAIT_SECOND) {
+    const uint32_t elapsed = now - g.t0Ms;
+    if (elapsed >= BTN_LONG_PRESS_MS) {
+      sendEspressoGestureFrame('L', buttonCode);
+      g.phase = IDLE;
+      return;
+    }
+    if (elapsed < BTN_DOUBLE_CLICK_MS) {
+      g.phase = WAIT_GAP;
+      return;
+    }
+    sendEspressoGestureFrame('B', buttonCode);
+    g.phase = IDLE;
+    return;
+  }
+
+  if (g.phase == LONG_LATCH || g.phase == DOUBLE_LATCH) {
+    g.phase = IDLE;
+  }
+}
+
+void espressoGestureTick(EspressoGestureClassifier &g, char buttonCode, uint32_t now) {
+  const uint32_t elapsed = now - g.t0Ms;
+
+  if (g.phase == WAIT_SECOND) {
+    if (elapsed >= BTN_LONG_PRESS_MS) {
+      sendEspressoGestureFrame('L', buttonCode);
+      g.phase = LONG_LATCH;
+    }
+    return;
+  }
+
+  if (g.phase == WAIT_GAP && elapsed > BTN_DOUBLE_CLICK_MS) {
+    sendEspressoGestureFrame('B', buttonCode);
+    g.phase = IDLE;
+  }
 }
 
 // ─────────────────────────── UART від основної ───────────────────────────

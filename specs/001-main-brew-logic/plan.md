@@ -1,6 +1,6 @@
 # Implementation Plan: Main Brew Logic (EC685)
 
-**Branch**: `001-main-brew-logic` (артефакти; робоча git-гілка може відрізнятись) | **Date**: 2026-11-15 (plan refresh: HE1/HE0 OLED + shared labels) | **Spec**: [spec.md](./spec.md)
+**Branch**: `predict-pid-control` (артефакти фічі: `specs/001-main-brew-logic`) | **Date**: 2026-12-27 (plan refresh: espresso gestures on panel) | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/001-main-brew-logic/spec.md`
 
@@ -8,48 +8,38 @@
 
 ## Summary
 
-Нова прошивка основної Arduino Nano, що відтворює штатну поведінку EC685: розігрів еспресо → готовність → **холодний пролив (`B1`)** / **еспресо з преінфузією (`B2`)** → пар → охолодження (`LT1`, опційно з імпульсною помпою від ручки) → нагадування декальцинації раз на 28 діб. Технічний підхід: об’єднати ПІ-нагрів і диммер з `006_thermoblock_pi_heater.cpp`, UART-контракт панелі з `docs/button-panel-protocol.md` / `012_main_panel_link.cpp`, плюс FSM режимів, флоуметр, ручку пари та EEPROM-таймер `DC1`/`DC0`. Усі значущі числові параметри виносяться в Tunables на початку скетчу. **Прошивка панелі `011` не змінюється.**
+Базова прошивка основної Arduino Nano відтворює штатну поведінку EC685: розігрів еспресо → готовність → **холодний пролив (`B1`)** / **еспресо з преінфузією (`B2`)** → пар → охолодження (`LT1`) → нагадування декальцинації. Поточна робоча основна плата — `scripts/015_feedforward_pid.cpp` (нащадок `013` + feed-forward + програма `002`).
 
-**Пар (sessions 2–4, оновлено 2026-11-15)**:
-- Дві цілі: `STEAM_READY_TARGET_C = 120` (нагрів / `HS0`, ручка закрита); `STEAM_FLOW_TARGET_C = 128` (ручка відкрита / `STEAM_FLOW`).
-- Готовність `HS0`: `Tt ≥ STEAM_READY_TARGET_C` (без hold / без верхньої смуги).
-- У `STEAM_READY` (ручка закрита): падіння нижче 120 → авто `HS1`→`HS0`; відкриття ручки → `SS1` + ціль 128.
-- У `STEAM_FLOW`: ціль 128; `Tt < 128` (або `< 120`) **не** дає `HS1`/`SS0` і **не** паузить імпульси (FR-026).
-- Закриття ручки: `SS0` → ціль знову 120 → `HS0` (не миттєвий cool).
-- Вихід з пару: лише `B1`/`B2` → `LT1`; idle-автовихід вимкнено; `B3` у `HS*`/`SS*` ігнорується; `B3`@`STEAM_COOL` → `enterSteam()`.
+**Clarify/plan 2026-12-27 — жести еспресо-кнопок**:
+- Плата кнопок `011` класифікує одиночне / подвійне / довге натискання «1» і «2».
+- Коди: `B1`/`B2` = одиночне після класифікації; `D1`/`D2` = подвійне; `L1`/`L2` = довге; `B3`/`R3` без змін.
+- `B*` шлеться лише коли жест уже не може стати double/long.
+- `D*`/`L*` у цій фічі основна **ігнорує**; дії жестів — окрема майбутня специфікація.
+- Утримання «пар» 1 с / 10 с і далі міряє основна плата.
+- Поставка — **пара** оновлених прошивок `011` + `015`.
+- Вікно double і поріг long — іменовані константи на початку `011`: `BTN_DOUBLE_CLICK_MS = 600`, `BTN_LONG_PRESS_MS = 2000`.
 
-**Clarify 2026-11-15 — delta (pot / steam / OLED layouts)**:
-1. **Не відкочувати** стендові ПІ Kp/Ki/FF у `013` (source of truth = Tunables у прошивці).
-2. **Діапазони pot**: температура `TARGET_MIN_C`…`TARGET_MAX_C` = **85…105 °C**; помпа `PUMP_MIN_PCT`…`PUMP_MAX_PCT` = **50…100 %**.
-3. **OLED `BREW_2`**: `T_current` / `T_target` / `Heat_power` / `Pump_current` (FR-008) — без `Pump_target`, без обов’язкового лічильника води.
-4. **OLED cold flush**: зворотний відлік «Cold flush N s» (EN fallback; UA якщо шрифт дозволяє) (FR-033).
-5. **OLED пар + `STEAM_COOL`**: `T_current` / `Heat_power` / `Valve open`|`Valve close` (FR-029).
-
-**Clarify 2026-11-15 — delta (HE1/HE0 telemetry + shared labels)**:
-6. **OLED `ESPRESSO_HEAT` / `ESPRESSO_READY` (`HE1`/`HE0`)**: п’ять значень — `T_current`, `T_target`, `Heat_power`, `Pump_current` (команда; зазвичай 0), `Pump_target` (pot) (FR-034 / SC-017).
-7. **Layout 128×32**: 4 рядки — `T_current` → `T_target` → `Heat_power` → (`Pump_current` + `Pump_target` на одному рядку).
-8. **Спільний словник labels** (повний / short): `T_current`|`T_now`, `T_target`|`T_tar`, `Heat_power`|`Heat`, `Pump_current`|`P_now`, `Pump_target`|`P_tar`; пар: `Valve open`|`close` / `V open`|`V close`. Заборонені сирі `Tt`/`S`/`H`/`Pp`/`Ps` і голі `open`/`close`.
-9. Інтервал оновлення heat/ready/brew/flush: `BREW_DISPLAY_INTERVAL_MS` (0.5 с) де вимагає FR.
+Попередні рішення 2026-11-15 (dual steam targets, pot ranges, OLED labels FR-008/029/034, стендові ПІ не відкочувати) лишаються чинними. На `015` парові/cutoff/flush значення можуть відрізнятись від історичних дефолтів `013` — source of truth = Tunables у відповідному скетчі.
 
 ## Technical Context
 
 **Language/Version**: C++ (Arduino AVR toolchain / Arduino IDE), ATmega328P
 
-**Primary Dependencies**: Adafruit GFX, Adafruit SSD1306, Adafruit MAX6675, AC_dimmer-dmr-0.2.1, SoftwareSerial, avr/wdt, EEPROM
+**Primary Dependencies**: Adafruit GFX, Adafruit SSD1306, Adafruit MAX6675, AC_dimmer, NeoSWSerial (`015`) / SoftwareSerial (`011`/`013`), avr/wdt, EEPROM
 
-**Storage**: EEPROM (накопичений uptime декальцинації: `accumulatedOnSeconds` + прапорець `dcLatched` / magic; інтервал 28×86400 с роботи)
+**Storage**: EEPROM uptime/`dcLatched` з `001`; `002` не персистить фазу програми
 
-**Testing**: Ручний стенд (дві Nano: панель `011` + основна нова прошивка); USB Serial 115200 для логів і сервісної команди `DC0`; сценарії з [quickstart.md](./quickstart.md)
+**Testing**: Ручний стенд двох Nano; USB Serial 115200; [quickstart.md](./quickstart.md); класифікатор жестів перевіряється на панелі + лог основної
 
-**Target Platform**: Arduino Nano v3 (ATmega328P), кавоварка DeLonghi EC685 (мод)
+**Target Platform**: Arduino Nano v3 (ATmega328P), DeLonghi EC685 (мод)
 
-**Project Type**: Embedded firmware (single sketch + docs)
+**Project Type**: Embedded firmware (пара скетчів + docs)
 
-**Performance Goals**: Відповідь на кнопку ≤300 мс; OLED heat/ready/brew/flush/steam ≥2 Гц (`BREW_DISPLAY_INTERVAL_MS` / `OLED_INTERVAL_MS`); `HE0`: `Tt ≥ target − 1 °C` / ≥1.0 с (без верхньої межі); `LT0`: `Tt ≤ target + 1 °C` / ≥1.0 с; пар-готовність `Tt ≥ STEAM_READY_TARGET_C` миттєво; таймінги cold flush / преінфузії / імпульсів ±200 мс; перемикання ПІ-профілю ≤ одного `CONTROL_INTERVAL_MS`
+**Performance Goals**: Зупинка/старт повторним одиночним `B1`/`B2` ≤ `BTN_DOUBLE_CLICK_MS` + debounce + UART (SC-003); `L*` у момент `BTN_LONG_PRESS_MS` ± `BTN_GESTURE_TOL_MS`; `D*` на початку другого press у вікні ± допуск; steam/handle SLA 300 мс без змін; OLED як раніше
 
-**Constraints**: Flash/RAM Nano; SoftwareSerial 19200 на D8/D9; `SAFETY_CUTOFF_C` строго вище `STEAM_FLOW_TARGET_C` (128 °C) і heat-up overshoot; помпа 0 % поза cold flush / brew-2 / паровими імпульсами (включно з `STEAM_COOL`+ручка); watchdog ~2 с; панель `011` без змін; SSD1306 default font → cold-flush текст EN («Cold flush N s») і ASCII OLED labels; 128×32 → heat/ready = 4 рядки (помпи спільно)
+**Constraints**: Flash Nano (`015` уже близько ліміту — класифікація на панелі); `LINK_CODE_MAX_LEN=3`; без `delay()` у класифікаторі; `B3`/`R3` і hold 1 с / 10 с не переносити на панель; змішані пари прошивок поза прийманням; літерали `600`/`2000` заборонені в тілі `011`
 
-**Scale/Scope**: 1 нова прошивка основної плати + docs; панель `011` без змін контракту; ~1 FSM з 9 станами; **4** ПІ-профілі; **2** парові температурні константи; **3** espresso/steam OLED layouts + cold-flush countdown
+**Scale/Scope**: Оновлення `011` (класифікатор + 2 tunables) + `015` (парсер/ignore `D*`/`L*`) + docs/contracts; `013`/`012` — якщо ще збираються; дії `D*`/`L*` out of scope
 
 ## Constitution Check
 
@@ -59,28 +49,24 @@
 
 | Gate | Status | Notes |
 | --- | --- | --- |
-| I. Hardware Safety | PASS | Невалідна термопара / `SAFETY_CUTOFF_C` (>128 °C) → ТЕН OFF, помпа 0, `FAULT` до power cycle; cold flush і `STEAM_COOL` — ТЕН OFF |
-| II. Memory Efficiency | PASS | Немає `malloc`/`new` у loop; EEPROM буфер фіксованого розміру; статичні буфери UART / OLED рядків (`F()`-рядки для labels) |
-| III. Deterministic Real-Time | PASS | FSM + `millis()`; без блокуючих `delay()` у керуванні; ISR лише короткий лічильник імпульсів |
-| IV. Maintainable & Modular | EXCEPTION | Монолітний `013` зі секціями (як `006`/`012`); див. Complexity Tracking |
-| Контракт панелі / Tunables / YAGNI DC UI | PASS | Коди з protocol без зміни `011`; усі °C/мс/%/Kp/Ki у Tunables; UI декальцинації out of scope |
+| I. Hardware Safety | PASS | Жести не змінюють GPIO-матрицю панелі; `D*`/`L*` не вмикають помпу/ТЕН |
+| II. Memory Efficiency | PASS | Статичний стан класифікатора на 2 кнопки; без `malloc`; основна не додає таймери жестів |
+| III. Deterministic Real-Time | PASS | `millis()` на панелі; без блокуючого очікування вікна; scan loop лишається неблокуючим |
+| IV. Maintainable & Modular | EXCEPTION | Монолітні `011`/`015` зі секціями; див. Complexity Tracking |
+| Контракт панелі / Tunables | PASS | Нові коди ≤3 символи; `BTN_*_MS` на початку `011` |
 
-**Post-design re-check** (2026-11-15, HE1/HE0 + labels): PASS з задокументованим винятком IV. Dual steam / pot ranges / FR-034 / shared OLED labels — лише Tunables + display path + `activeTargetC` / `potPumpPercent` на екрані; cutoff лишається вище 128 °C; панель без змін; Flash impact = довші `F()`-рядки labels (прийнятно).
+**Post-design re-check** (2026-12-27): PASS з винятком IV. Класифікатор — секція в `011`, не окрема бібліотека. Flash основної майже не росте (парсер ignore). Панель і основна оновлюються разом.
 
-### Implementation delta (після plan refresh 2026-11-15 HE1/HE0)
+### Implementation delta (2026-12-27)
 
-Код `scripts/013_main_brew_logic.cpp` частково вже має brew/steam OLED і pot ranges; ще потрібні зміни під FR-034 і словник labels. Після цього plan — `/speckit-tasks` (delta) або implement.
-
-Ключові code deltas:
-1. Замінити єдиний `STEAM_TARGET_C` на `STEAM_READY_TARGET_C=120` + `STEAM_FLOW_TARGET_C=128` (якщо ще не зроблено); `HS0` / auto-`HS1` на 120; у `STEAM_FLOW` — `activeTargetC=128`; після `SS0` — знову 120.
-2. Додати/підтвердити `PUMP_MIN_PCT=50` / `PUMP_MAX_PCT=100`; мапінг A0 (як A1 → `TARGET_MIN/MAX`).
-3. Підтвердити `TARGET_MIN_C=85` / `TARGET_MAX_C=105`. **Не змінювати** стендові `HEATER_KP_*` / `HEATER_KI_*` / `HEATER_FF_*`.
-4. **OLED heat/ready (FR-034)**: у `ESPRESSO_HEAT` / `ESPRESSO_READY` рендерити 4 рядки з 5 значеннями (`Pump_current`+`Pump_target` разом); refresh @ `BREW_DISPLAY_INTERVAL_MS`.
-5. **OLED `BREW_2` (FR-008)**: labels `T_current`/`T_target`/`Heat_power`/`Pump_current` (short aliases); без `Pump_target`.
-6. **OLED steam + cool (FR-029)**: `T_current` / `Heat_power` / `Valve open|close` (short `T_now`/`Heat`/`V open|close`).
-7. **OLED `COLD_FLUSH`**: countdown «Cold flush N s» (без змін семантики).
-8. Прибрати сирі `Tt=`/`S=`/`H=`/`Pp=` і голі `open`/`close` з відповідних render-шляхів.
-9. Синхронізувати `docs/main-brew-logic.md` і quickstart після коду.
+1. У `011` на початку секції налаштувань додати `BTN_DOUBLE_CLICK_MS = 600` і `BTN_LONG_PRESS_MS = 2000`.
+2. У `011` додати незалежний класифікатор для кнопок 1 і 2 за [panel-gestures.md](./contracts/panel-gestures.md); `B3`/`R3` не чіпати.
+3. `B1`/`B2` більше не слати на rising edge; слати після класифікації.
+4. У `015` (і `013`/`012` за потреби) парсити `D1`/`D2`/`L1`/`L2`; у цій фічі ignore + USB-лог.
+5. Не додавати на основну таймери 600 мс / 2 с для «1»/«2».
+6. Оновити SLA зупинки `B1`/`B2` до `ESPRESSO_BUTTON_REACT_MAX_MS`.
+7. Синхронізувати `docs/button-panel-protocol.md`, `docs/button-panel-ui.md`, `docs/user-guide-015.md`, `docs/main-brew-logic.md`, контракт `002` щодо `B1`/`B2`. Користувацька інструкція має попередити: одиночне «1»/«2» спрацьовує після класифікації (до ≈ вікна double); подвійне/довге в цій фічі нічого не роблять.
+8. Заливати **обидві** прошивки; стенд mixed pair не приймати.
 
 ## Project Structure
 
@@ -88,12 +74,13 @@
 
 ```text
 specs/001-main-brew-logic/
-├── plan.md              # This file
-├── research.md          # Phase 0
-├── data-model.md        # Phase 1
-├── quickstart.md        # Phase 1
-├── contracts/           # Phase 1
+├── plan.md
+├── research.md
+├── data-model.md
+├── quickstart.md
+├── contracts/
 │   ├── panel-uart.md
+│   ├── panel-gestures.md
 │   ├── main-fsm.md
 │   └── tunable-constants.md
 └── tasks.md             # потребує delta після цього plan
@@ -103,23 +90,21 @@ specs/001-main-brew-logic/
 
 ```text
 scripts/
-├── 006_thermoblock_pi_heater.cpp   # база: ПІ, диммер, OLED, захист
-├── 011_button_panel_ui.cpp         # панель (без змін у цій фічі)
-├── 012_main_panel_link.cpp         # заглушка UART (референс лінку)
-└── 013_main_brew_logic.cpp         # НОВА робоча прошивка основної плати
+├── 011_button_panel_ui.cpp         # панель: класифікатор жестів + BTN_*_MS
+├── 012_main_panel_link.cpp         # стенд лінка (оновити парсер)
+├── 013_main_brew_logic.cpp         # історична база 001
+└── 015_feedforward_pid.cpp         # поточна робоча основна прошивка
 
 docs/
-├── button-panel-protocol.md        # UART-контракт (вже є; LED LT1 без змін)
-├── thermoblock-pi-heater.md        # референс ПІ/захисту
-└── main-brew-logic.md              # опис нової прошивки (синхронізувати з FR-034/labels)
-
-specs/001-main-brew-logic/          # plan / research / model / contracts / quickstart
+├── button-panel-protocol.md
+├── main-brew-logic.md
+└── user-guide-015.md
 ```
 
-**Structure Decision**: Один новий скетч `scripts/013_main_brew_logic.cpp` у стилі існуючих стендів (монолітний `.cpp` з секціями констант / пінів / FSM / loop), плюс feature-docs у `specs/001-main-brew-logic/` і згодом `docs/main-brew-logic.md`. Окремі бібліотеки/пакети не виділяємо — обмеження flash/RAM і узгодженість з `006`/`012`.
+**Structure Decision**: Класифікатор живе в моноліті `011`; основна `015` лишається споживачем готових кодів. Окремі бібліотеки не виділяємо — ліміт Flash/RAM і стиль репо.
 
 ## Complexity Tracking
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 | --- | --- | --- |
-| Constitution IV: монолітний `013_main_brew_logic.cpp` замість окремих C++ класів/модулів на драйвер | Узгодженість зі стендами `006`/`012`, ліміт Flash/RAM Nano, один артефакт прошивки основної плати | Окремі `.h`/класи на кожен драйвер збільшують обв’язку без виграшу для однієї плати; логічні секції + Tunables дають підтримуваність у межах фічі |
+| Constitution IV: монолітні `011` / `015` замість окремих класів | Узгодженість зі стендами, ліміт Flash/RAM Nano | Окремі `.h`/класи збільшують обв’язку без виграшу для двох Nano |

@@ -1,20 +1,28 @@
 # Main Brew Logic (`scripts/013_main_brew_logic.cpp`)
 
-Прошивка основної Arduino Nano: відтворення штатної поведінки DeLonghi EC685 (розігрів → холодний пролив `B1` → еспресо `B2` з преінфузією → пар → охолодження → нагадування декальцинації). База — ПІ/диммер/OLED з [`006_thermoblock_pi_heater.cpp`](../scripts/006_thermoblock_pi_heater.cpp); події кнопок і LED — через UART-панель за [`button-panel-protocol.md`](button-panel-protocol.md). Для декальцинації оновіть разом основну плату (013) та панель (011).
+**Поточна робоча пара (2026-12-27):** оновлені прошивки [`scripts/011_button_panel_ui.cpp`](../scripts/011_button_panel_ui.cpp) + [`scripts/015_feedforward_pid.cpp`](../scripts/015_feedforward_pid.cpp). Заливати **разом**. Змішані пари (стара панель + нова основна або навпаки) у приймання цієї фічі не входять (FR-038 / SC-022). `scripts/013_main_brew_logic.cpp` — **історична база** FSM еспресо / пару / декальцинації; поточна робоча основна плата — `015`.
+
+Панель `011` **входить у scope** цієї фічі: класифікація жестів «1»/«2». `B1`/`B2` = одиночне **після класифікації**. `D1`/`D2`/`L1`/`L2` на `015` ігноруються (USB-лог OK); стан машини, помпа й LED від них не змінюються. `B3`/`R3` і hold «пар» 1 с / 10 с лишаються на основній. Не заливати стару `011` разом із `015`.
+
+Далі в цьому файлі компактна збірка, OLED і історичні PI-таблиці описують `013`. Матриця одиночних `B1`/`B2` лишається чинною для увімкнених дій на `015`. Числові дефолти робочої машини — Tunables у `015`.
+
+Прошивка основної Arduino Nano: відтворення штатної поведінки DeLonghi EC685 (розігрів → холодний пролив `B1` → еспресо `B2` з преінфузією → пар → охолодження → нагадування декальцинації). База — ПІ/диммер/OLED з [`006_thermoblock_pi_heater.cpp`](../scripts/006_thermoblock_pi_heater.cpp); події кнопок і LED — через UART-панель за [`button-panel-protocol.md`](button-panel-protocol.md). Поточна робоча пара для декальцинації й жестів — оновлені `011` + `015`.
 
 Специфікація фічі: [`specs/001-main-brew-logic/`](../specs/001-main-brew-logic/) (`spec.md`, `plan.md`, `contracts/`, `quickstart.md`).
 
 Дельта програми декальцинації: [`specs/002-descaling-program/`](../specs/002-descaling-program/) (секція нижче).
 
-**Clarify 2026-11-15 (Phase 13):** dual steam targets (`STEAM_READY_TARGET_C=120` / `STEAM_FLOW_TARGET_C=128`), діапазони pot (A1 85…105 °C, A0 50…100 %), OLED **field sets** (brew metrics / cold-flush countdown / steam+cool). Session 4 без змін: cold flush, вихід з пару лише `B1`/`B2`, idle/`B3`-cancel вимкнено, `STEAM_COOL`+ручка → імпульси / ТЕН OFF, чотири ПІ-профілі.
+**Історично, Clarify 2026-11-15 (Phase 13):** dual steam targets (`STEAM_READY_TARGET_C=120` / `STEAM_FLOW_TARGET_C=128`), діапазони pot (A1 85…105 °C, A0 50…100 %), OLED **field sets** (brew metrics / cold-flush countdown / steam+cool). Session 4 без змін: cold flush, вихід з пару лише `B1`/`B2`, idle/`B3`-cancel вимкнено, `STEAM_COOL`+ручка → імпульси / ТЕН OFF, чотири ПІ-профілі.
 
-**Clarify 2026-11-15 (Phase 14):** OLED `ESPRESSO_HEAT`/`ESPRESSO_READY` (`HE1`/`HE0`) — **FR-034** (5 полів / 4 рядки, у т.ч. `Pump_target`); спільний словник labels для brew/steam (короткі aliases на 128×32). Phase 13 field sets **лишаються**, лише з новими іменами labels. **Стендові ПІ** (`HEATER_KP_*` / `HEATER_KI_*` / `HEATER_FF_*`) у Phase 13/14 **без змін**. Панель `011` **без змін**.
+**Історично, Clarify 2026-11-15 (Phase 14):** OLED `ESPRESSO_HEAT`/`ESPRESSO_READY` (`HE1`/`HE0`) — **FR-034** (5 полів / 4 рядки, у т.ч. `Pump_target`); спільний словник labels для brew/steam (короткі aliases на 128×32). Phase 13 field sets **лишаються**, лише з новими іменами labels. **Стендові ПІ** (`HEATER_KP_*` / `HEATER_KI_*` / `HEATER_FF_*`) у Phase 13/14 **без змін**. Тоді панель `011` лишалась без змін; з **2026-12-27** це історичний scope: панель `011` входить у поставку пари.
+
+**Clarify 2026-12-27 (Phase 15):** робоча пара — оновлені `011`+`015`; `B1`/`B2` після класифікації; `D*`/`L*` ігнор на `015`. Стендові ПІ Phase 13/14 **не** переналаштовуються.
 
 | Пункт | Реалізація |
 | --- | --- |
 | Призначення | FSM режимів на основній платі + лінк до панелі `011` |
 | База апаратки | як `006` (ТЕН `D4`, диммер, MAX6675, OLED, потенціометри) |
-| Панель | `NeoSWSerial` на `D8`/`D9` @ `19200`; панель `011` підтримує `R3` та `DC2` |
+| Панель | UART `D8`/`D9` @ `19200`; робоча `011` класифікує `B*`/`D*`/`L*`, шле `R3`; `015` споживає класифіковані `B1`/`B2` і `R3`/`DC*` |
 | Параметри | секція **Tunables** на початку скетчу |
 | Watchdog | 2 с (як у `006`) |
 | USB | `115200` — показники з підписами та сервісні команди `DC0`/`DC1` |
@@ -22,7 +30,21 @@
 
 У `013` помпою керує бібліотека `AC_Dimmer` з [архіву в репозиторії](../AC_Dimmer.zip). Після переходу через нуль на D2 бібліотека відраховує фазову затримку через Timer1 і формує на D3 імпульс тривалістю близько 30 мкс.
 
-Для перевірки зупинки відкрийте USB Serial основної плати на 115200. Після готовності (`HE0`) два окремі натискання «2 еспресо» мають дати `← panel B2` / `→ panel P21`, а потім `← panel B2` / `→ panel P20`. Якщо після `P20` прийде зайвий `← panel B1`, помпа має залишитися на `P_now=0%`. До ремонту панелі запуск промиву вимкнено через `B1_COLD_FLUSH_ENABLED = false` у `013`. Щоб повернути промив, встановіть `true` і перепрошийте основну плату.
+Для перевірки зупинки відкрийте USB Serial основної плати на 115200. Після готовності (`HE0`) два окремі **одиночні** натискання «2 еспресо» (кадр `B2` після класифікації на панелі) мають дати `← panel B2` / `→ panel P21`, а потім `← panel B2` / `→ panel P20`. `D2`/`L2` лише логуються й пролив не змінюють. Якщо після `P20` прийде зайвий `← panel B1`, помпа має залишитися на `P_now=0%`. На робочій `015` (і в історичній `013`) холодний пролив зараз вимкнено: `B1_COLD_FLUSH_ENABLED = false`. Щоб повернути промив на робочій машині, встановіть `true` у Tunables `015` і перепрошийте основну; панель `011` заливати разом із нею.
+
+---
+
+## Події UART панелі (поточна пара)
+
+Панель класифікує «1»/«2»; основна `015` застосовує матрицю дій лише до класифікованих `B1`/`B2`. Контракт: [`button-panel-protocol.md`](button-panel-protocol.md), [`contracts/panel-uart.md`](../specs/001-main-brew-logic/contracts/panel-uart.md), [`contracts/panel-gestures.md`](../specs/001-main-brew-logic/contracts/panel-gestures.md).
+
+| Код з панелі | На `015` у цій фічі |
+| --- | --- |
+| `B1` / `B2` | Одиночний жест після класифікації: чинна матриця (flush якщо увімкнено, `BREW_2`, вихід з пару) |
+| `D1` / `D2` / `L1` / `L2` | USB-лог; помпа, режим і LED **без** змін |
+| `B3` / `R3` | Як раніше: коротке «пар» і hold 1 с / 10 с рахує **основна** |
+
+Вікно double і поріг long — `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` на початку `011`. Основна **не** міряє ці інтервали для «1»/«2». Зупинка повторним одиночним `B1`/`B2` має SLA `ESPRESSO_BUTTON_REACT_MAX_MS`.
 
 ---
 
@@ -100,9 +122,9 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 
 Ключові правила:
 
-- При `B1_COLD_FLUSH_ENABLED=true` кнопка `B1` з `ESPRESSO_READY` запускає **холодний пролив** (`COLD_FLUSH`), не еспресо; єдине еспресо — `B2` / `BREW_2`. Flush не стартує з `BREW_2` / `STEAM_HEAT` / `STEAM_FLOW` / `STEAM_COOL`; у `HS0`/`SS*` `B1` = steam-exit, не flush.
-- Під час `COLD_FLUSH` чужі кнопки (`B2`/`B3`) ігнор; під час `BREW_2` — `B1`/`B3`.
-- Вихід з пару **лише** `B1`/`B2` у `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` → `coolOrReady()` → `LT1`. `B3` у цих станах **ігнор** (не cancel, не `SS1`). У `STEAM_COOL` `B3` = `enterSteam()`; `B1`/`B2` ігнор.
+- При `B1_COLD_FLUSH_ENABLED=true` класифікований `B1` з `ESPRESSO_READY` запускає **холодний пролив** (`COLD_FLUSH`); єдине еспресо — класифікований `B2` / `BREW_2`. `D1`/`L1` flush не стартують і не зупиняють. Flush не стартує з `BREW_2` / `STEAM_HEAT` / `STEAM_FLOW` / `STEAM_COOL`; у `HS0`/`SS*` `B1` = steam-exit.
+- Під час `COLD_FLUSH` чужі кнопки (`B2`/`B3`) ігнор; під час `BREW_2` — `B1`/`B3`. `D*`/`L*` матрицю не змінюють.
+- Вихід з пару **лише** класифіковані `B1`/`B2` у `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` → `coolOrReady()` → `LT1`. `D*`/`L*` пару не вимикають. `B3` у цих станах **ігнор** (не cancel, не `SS1`). У `STEAM_COOL` `B3` = `enterSteam()`; `B1`/`B2` ігнор.
 - Idle-автовихід вимкнено: `STEAM_IDLE_EXIT_MS=0` — закрита ручка без кнопок **не** дає `LT1`.
 - **Dual steam targets (FR-032):** `STEAM_READY_TARGET_C=120` для `STEAM_HEAT` / `STEAM_READY` / `HS0` / auto-`HS1`; `STEAM_FLOW_TARGET_C=128` увесь час відкритої ручки / `STEAM_FLOW`. Legacy `STEAM_TARGET_C` = alias ready (120); **не** ціль у flow. `SAFETY_CUTOFF_C` MUST бути строго вище 128.
 - Потенціометри: A1 → `TARGET_MIN_C`…`TARGET_MAX_C` (**85…105 °C**); A0 → `PUMP_MIN_PCT`…`PUMP_MAX_PCT` (**50…100 %**) live у `BREW_2` FLOW.
@@ -114,7 +136,7 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
   - **steam-flow** (`HEATER_KP_STEAM`/`HEATER_KI_STEAM` = 15.0/0.15, **~3×** stand + `HEATER_FF_STEAM_PCT=15`) — увесь `STEAM_FLOW`;
   - **forced OFF** — `COLD_FLUSH` / `STEAM_COOL` / `FAULT`.
   - *(Option C стартувало 4×/2.5×+FF; T041 stand-tune → дефолти як вище / `contracts/tunable-constants.md`. Phase 13 = dual targets / pot / OLED fields; Phase 14 = FR-034 + shared labels.)*
-- `coolOrReady()`: лише steam-exit через `B1`/`B2` → зупинка імпульсів → `LT1`/`STEAM_COOL` з ТЕН OFF. **Не** з `SS0`, **не** з idle, **не** з `B3`, **не** з падіння Tt у `STEAM_FLOW`.
+- `coolOrReady()`: лише steam-exit через класифіковані `B1`/`B2` → зупинка імпульсів → `LT1`/`STEAM_COOL` з ТЕН OFF. `D*`/`L*` цей шлях не запускають. Шлях не йде з `SS0`, з idle, з `B3` і з падіння Tt у `STEAM_FLOW`.
 - Готовність пару: `Tt ≥ STEAM_READY_TARGET_C` (120; overshoot OK; без `READY_HOLD_MS`, без ±`STEAM_READY_BAND_C`). У `STEAM_FLOW` ціль 128; падіння Tt **не** дає `HS1`/`SS0` і **не** паузить помпу (FR-026); авто-`HS1` лише з `STEAM_READY` при закритій ручці.
 
 ---
@@ -148,7 +170,7 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 
 ## Tunables
 
-Усі температури, таймінги, потужності, PI, декальцинація, лінк і `FLOW_PULSES_PER_ML` — **лише** в секції Tunables на початку [`scripts/013_main_brew_logic.cpp`](../scripts/013_main_brew_logic.cpp).
+Для робочої машини джерело чисел — секція Tunables на початку [`scripts/015_feedforward_pid.cpp`](../scripts/015_feedforward_pid.cpp). Таблиці нижче фіксують історичні дефолти `013`. Вікно й поріг жестів `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` живуть **лише** на початку `011`. Історичний каталог `013`: [`scripts/013_main_brew_logic.cpp`](../scripts/013_main_brew_logic.cpp).
 
 Каталог констант і дефолти (таблиці Temperatures / Timing / Powers / PI / Decalc / Link):  
 [`specs/001-main-brew-logic/contracts/tunable-constants.md`](../specs/001-main-brew-logic/contracts/tunable-constants.md).
@@ -206,22 +228,24 @@ t_ms=12500 T_now=94.25 C T_tar=95.0 C water_C=21.50 V close Heat=18% flow_pulses
 
 ## Стенд: wiring
 
-Дві Arduino Nano: панель [`011_button_panel_ui.cpp`](../scripts/011_button_panel_ui.cpp) + основна `013`. Прошивка панелі **не** змінюється (session 4 / 2026-11-15).
+Дві Arduino Nano: панель [`011_button_panel_ui.cpp`](../scripts/011_button_panel_ui.cpp) + основна [`015_feedforward_pid.cpp`](../scripts/015_feedforward_pid.cpp). Заливати **оновлені** `011` і `015` разом. Змішані пари поза прийманням (FR-038).
 
-| Зв’язок | Основна (`013`) | Панель (`011`) |
+**Історично (session 4 / 2026-11-15):** тодішня поставка була панель `011` + `013`, і прошивка панелі тоді лишалась як була. Поточна машина використовує оновлену пару `011`+`015`.
+
+| Зв’язок | Основна (`015`, розпіновка як у `013`) | Панель (`011`) |
 | --- | --- | --- |
 | UART TX | `D8` | → `D5` (RX) |
 | UART RX | `D9` | ← `D6` (TX) |
 | GND | спільний | спільний |
 
-Підключення основної плати `013`:
+Підключення основної плати `015` / історичної `013`:
 
 - ТЕН SSR `D4`, диммер ZC `D2` / GATE `D3`, потенціометри `A0` (помпа **50…100 %**) / `A1` (уставка еспресо **85…105 °C**)
 - MAX6675 термоблок `CS=D11`, бачок `CS=A2`, спільні `SO=D12` і `SCK=D13`
 - OLED I2C `A4`/`A5`
 - Флоуметр `D5`, ручка пари `D10`
 
-Порядок заливки й сценарії S1–S7 (+ SC-013…SC-017): [`quickstart.md`](../specs/001-main-brew-logic/quickstart.md).
+Порядок заливки пари й сценарії S1–S7 / G1–G6: [`quickstart.md`](../specs/001-main-brew-logic/quickstart.md). Деталі збірки `015`: [`feedforward-pid.md`](feedforward-pid.md).
 
 > ⚠️ Шлейф панелі **не** підключати до штатного `J8`. GND лише між двома Nano, не зі штатною платою кавоварки.
 
@@ -231,22 +255,22 @@ t_ms=12500 T_now=94.25 C T_tar=95.0 C water_C=21.50 V close Heat=18% flow_pulses
 
 У [`button-panel-protocol.md`](button-panel-protocol.md) ілюстративний сценарій показує: у стані «пар готовий» (`HS0`, LED3 постійно) повторне натискання «Пар» (`B3`) → основна шле `SS1` (старт подачі).
 
-**У `013` / цій фічі це не так:**
+**На робочій `015` / історичній `013` це інакше:**
 
 | Джерело | `B3` у `HS0` / `HS1` / `SS*` | Старт `SS1` | Вихід з пару (`LT1`) |
 | --- | --- | --- | --- |
 | Приклад у protocol | → `SS1` | від кнопки «Пар» | (залежить від прикладу) |
-| `013` (FR-021/022) | → **ignore** (не cancel, не `SS1`) | відкриття **ручки пари** (або одразу після `HS0`, якщо ручка вже відкрита) → ціль **128** | лише `B1` або `B2` → `coolOrReady()` |
+| `015` / `013` (FR-021/022) | → **ignore** | відкриття **ручки пари** (або одразу після `HS0`, якщо ручка вже відкрита) → ціль **128** | лише класифіковані `B1` або `B2` → `coolOrReady()` |
 
-Тобто коди кадрів ті самі (`B1`/`B2`/`B3`, `HS*`, `SS*`, `LT*`, `P11`/`P10` для flush), але семантика основної: `B3`@пар = ігнор; `SS1` лише від ручки (з ціллю 128); cancel = `B1`/`B2`. Фіксація override: [`contracts/panel-uart.md`](../specs/001-main-brew-logic/contracts/panel-uart.md) § Feature-specific overrides.
+Тобто коди кадрів ті самі (`B1`/`B2`/`B3`, `HS*`, `SS*`, `LT*`, `P11`/`P10` для flush), але семантика основної: `B3`@пар = ігнор; `SS1` лише від ручки (з ціллю 128); cancel = класифіковані `B1`/`B2`. `D*`/`L*` пару не скасовують. Фіксація override: [`contracts/panel-uart.md`](../specs/001-main-brew-logic/contracts/panel-uart.md) § Feature-specific overrides.
 
-> **`002` delta:** коротке «пар» лишається `B3`→steam; **hold-enter** декальцинації потребує press `B3` + release `R3` і **пари** прошивок `011`+`013` (FR-018a). Деталі панелі: [`button-panel-protocol.md`](button-panel-protocol.md) § Hold «пар» / `R3`.
+> **`002` delta:** коротке «пар» лишається `B3`→steam; **hold-enter** декальцинації потребує press `B3` + release `R3` і **пари** оновлених прошивок `011`+`015` (FR-018a; історично `011`+`013`). Hold 1 с / 10 с міряє основна. Деталі панелі: [`button-panel-protocol.md`](button-panel-protocol.md) § Hold «пар» / `R3`.
 
 ---
 
 ## Програма декальцинації (`002`)
 
-Реалізація в `scripts/013_main_brew_logic.cpp` поверх brew/steam FSM з `001`. Спека / контракти / стенд: [`specs/002-descaling-program/`](../specs/002-descaling-program/). Layout EEPROM DecalcTimer **без змін** (лише `magic` / `accumulatedOnSeconds` / `dcLatched`); фаза програми в EEPROM **не** зберігається.
+Поточна реалізація на робочій машині — `scripts/015_feedforward_pid.cpp` поверх brew/steam FSM з `001`. Історична база цього розділу — `scripts/013_main_brew_logic.cpp`. Спека / контракти / стенд: [`specs/002-descaling-program/`](../specs/002-descaling-program/). Layout EEPROM DecalcTimer **без змін** (лише `magic` / `accumulatedOnSeconds` / `dcLatched`); фаза програми в EEPROM **не** зберігається. `D*`/`L*` не входять у програму і не скасовують її.
 
 ### Hold-enter
 
@@ -255,7 +279,7 @@ t_ms=12500 T_now=94.25 C T_tar=95.0 C water_C=21.50 V close Heat=18% flow_pulses
 | Вхід | утримання «пар» ≥ `DESCALE_HOLD_ENTER_MS` (10 с ± `DESCALE_HOLD_ENTER_TOL_MS`) | з `ESPRESSO_HEAT` / `ESPRESSO_READY` → `DESCALE_PREP`; **незалежно** від `DC1` / `dcLatched` |
 | Підказка | після `DESCALE_HOLD_PROMPT_MS` (1 с) | OLED «Режим декальцинації через N сек»; ТЕН ще за штатним еспресо-ПІ |
 | Short / cancel | `R3` до enter | < prompt → short steam (`001`); prompt…enter → cancel countdown, без пари |
-| Пара прошивок | `011` з `R3` + оновлений `013` | без `R3` hold-enter недоступний (FR-018a) |
+| Пара прошивок | оновлені `011` + `015` (`R3` на панелі) | без `R3` hold-enter недоступний (FR-018a); змішана пара поза прийманням |
 
 Контракт жестів / UART: [`contracts/panel-hold-uart.md`](../specs/002-descaling-program/contracts/panel-hold-uart.md).
 
@@ -287,7 +311,7 @@ Any DESCALE_* --[FAULT / invalid TC / cutoff]--> FAULT   // no DC0
 
 ### Матриця кнопок `DESCALE_*`
 
-| Стан | `B1` / `B2` | `B3` | `R3` |
+| Стан | класифіковані `B1` / `B2` (`D*`/`L*` теж ігнор) | `B3` | `R3` |
 | --- | --- | --- | --- |
 | `DESCALE_HOLD` | ігнор | уже held — ігнор | short steam / cancel countdown (за elapsed) |
 | `DESCALE_PREP` | ігнор (не cold flush / не еспресо) | відкрита ручка → `PHASE1`; закрита → stay + HANDLE_CLOSED | ігнор (жест hold знято) |
@@ -301,7 +325,7 @@ Any DESCALE_* --[FAULT / invalid TC / cutoff]--> FAULT   // no DC0
 
 ### Політика ТЕНа (53 °C лише в `DESCALE_PHASE1`)
 
-Гейти в `013`: `descaleHeaterSetpoint()` / `descaleHeaterForceOff()`.
+Гейти на робочій `015` (історично `013`): `descaleHeaterSetpoint()` / `descaleHeaterForceOff()`.
 
 | Контекст | ТЕН |
 | --- | --- |
@@ -328,7 +352,7 @@ No-flow на OFF **не** озброюється (пауза відмочува�
 
 ### Успіх = `DC0` (лише кінець фази 2)
 
-`completeDescalePhase2Success()` у `013`:
+`completeDescalePhase2Success()` на робочій `015` (історично `013`):
 
 1. Помпа 0 %; сесія скинута.
 2. Спільний clear як USB-сервіс: `sendToPanel("DC0")` + `clearDecalcTimer()` + `dcLatched=false` + `accumulatedOnSeconds=0` + EEPROM save (latency ≪ `DESCALE_DC0_MAX_LATENCY_MS`).
@@ -342,7 +366,7 @@ No-flow на OFF **не** озброюється (пауза відмочува�
 
 ### Tunables
 
-Усі `DESCALE_*` — іменовані константи на початку `013` (поруч з Decalc / Timing). Контракт і дефолти: [`contracts/descale-tunables.md`](../specs/002-descaling-program/contracts/descale-tunables.md). Стенд MAY тимчасово зменшити `DESCALE_PHASE_VOLUME_ML` / hold / pulses **лише** в секції Tunables.
+Усі `DESCALE_*` — іменовані константи на початку робочої `015` (поруч з Decalc / Timing; історично в `013`). Контракт і дефолти: [`contracts/descale-tunables.md`](../specs/002-descaling-program/contracts/descale-tunables.md). Стенд MAY тимчасово зменшити `DESCALE_PHASE_VOLUME_ML` / hold / pulses **лише** в секції Tunables основної.
 
 ### Гідравлічний шлях (очікування стенду)
 
@@ -372,6 +396,8 @@ No-flow на OFF **не** озброюється (пауза відмочува�
 - Контракт панелі: [`button-panel-protocol.md`](button-panel-protocol.md)
 - База нагріву: [`thermoblock-pi-heater.md`](thermoblock-pi-heater.md) / `006`
 - Штатна уставка ~53 °C: [`pic16f1938-operating-modes.md`](pic16f1938-operating-modes.md)
+- Робоча основна: [`scripts/015_feedforward_pid.cpp`](../scripts/015_feedforward_pid.cpp) / [`feedforward-pid.md`](feedforward-pid.md)
+- Панель жестів: [`button-panel-ui.md`](button-panel-ui.md)
 - Тестовий лінк: [`scripts/012_main_panel_link.cpp`](../scripts/012_main_panel_link.cpp)
 - Стенд `001`: [`quickstart.md`](../specs/001-main-brew-logic/quickstart.md)
 - Стенд `002`: [`quickstart.md`](../specs/002-descaling-program/quickstart.md)

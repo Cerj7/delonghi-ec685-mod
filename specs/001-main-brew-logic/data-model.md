@@ -2,6 +2,8 @@
 
 Оновлено після clarify 2026-11-15: dual steam targets, pot ranges, OLED layouts; HE1/HE0 telemetry (FR-034) + shared OLED labels.
 
+Оновлено після clarify/plan 2026-12-27: класифікатор жестів на панелі; коди `B*`/`D*`/`L*`; tunables `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS`.
+
 ## Entities
 
 ### MachineState (FSM)
@@ -92,11 +94,24 @@
 
 | Direction | Codes |
 | --- | --- |
-| In (panel → main) | `B1`, `B2`, `B3` |
-| Out (main → panel) | `HE1`/`HE0`, `P11`/`P10`, `P21`/`P20`, `HS1`/`HS0`, `SS1`/`SS0`, `LT1`/`LT0`, `DC1`/`DC0` |
+| In (panel → main) | `B1`/`B2` (одиночне після класифікації), `D1`/`D2` (double), `L1`/`L2` (long), `B3`/`R3` (пар press/release) |
+| Out (main → panel) | `HE1`/`HE0`, `P11`/`P10`, `P21`/`P20`, `HS1`/`HS0`, `SS1`/`SS0`, `LT1`/`LT0`, `DC1`/`DC0`/`DC2`/`DCX` |
 | Service (USB → main) | `DC0` (обов’язково); опційно тестові `DC1`, `TIME`, зменшений інтервал |
 
-Формат: ASCII ≤3 символи + `\n`, UART 19200 8N1. Прошивка панелі без змін: `LT1` = LED3 double-blink.
+Формат: ASCII ≤3 символи + `\n`, UART 19200 8N1. `LT1` = LED3 double-blink. Панель `011` оновлюється разом з основною.
+
+### EspressoGestureClassifier (panel only)
+
+Окремий екземпляр на «1» і на «2». Деталі — [contracts/panel-gestures.md](./contracts/panel-gestures.md).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `phase` | enum | `IDLE` / `WAIT_SECOND` / `WAIT_GAP` / `LONG_LATCH` / `DOUBLE_LATCH` |
+| `t0Ms` | uint32 | `millis()` першого confirmed press |
+| `doubleWindowMs` | const | `BTN_DOUBLE_CLICK_MS` (дефолт 600) на початку `011` |
+| `longPressMs` | const | `BTN_LONG_PRESS_MS` (дефолт 2000) на початку `011` |
+
+**Rules**: emit `B*` лише коли жест уже не double/long; `D*` на початку другого press; `L*` у момент порога long; після `D*` утримання другого press ≥ long **не** дає `L*`; кнопки незалежні.
 
 ### WaterCounter
 
@@ -155,9 +170,9 @@
 1. Espresso heat ready (`HE0`): `Tt ≥ espressoTargetC − READY_BAND_C` continuously for `READY_HOLD_MS` (no upper bound).
 2. Espresso cool ready (`LT0`): `Tt ≤ espressoTargetC + READY_BAND_C` continuously for `READY_HOLD_MS` (upper bound only).
 3. Steam ready (`HS0`): `Tt ≥ STEAM_READY_TARGET_C` (120) → immediate. In `STEAM_READY` handle closed: `Tt < 120` → auto `STEAM_HEAT`. In `STEAM_FLOW`: target 128; Tt drop does **not** leave flow / pause pump.
-4. During `ESPRESSO_HEAT`: ignore `B1`/`B2`/`B3`.
-5. During `COLD_FLUSH`: only `B1` stops early; heater OFF; OLED countdown; duration `COLD_FLUSH_MS` @ 100 %.
-6. During `BREW_2`: only `B2` stops; brew-flow PI only in phase `FLOW`; OLED FR-008 labels (no `Pump_target`).
+4. During `ESPRESSO_HEAT`: ignore `B1`/`B2`/`B3` and `D*`/`L*`.
+5. During `COLD_FLUSH`: only classified `B1` stops early (≤ `ESPRESSO_BUTTON_REACT_MAX_MS`); heater OFF; OLED countdown; duration `COLD_FLUSH_MS` @ 100 %. `D*`/`L*` ignore.
+6. During `BREW_2`: only classified `B2` stops; brew-flow PI only in phase `FLOW`; OLED FR-008 labels (no `Pump_target`). `D*`/`L*` ignore.
 6b. During `ESPRESSO_HEAT` / `ESPRESSO_READY`: OLED FR-034 (5 values / 4 rows; includes `Pump_target`).
 7. During `HS1`/`HS0`/`SS*`: `B1`/`B2` → `coolOrReady()`; `B3` ignored; no idle auto-exit.
 8. During `STEAM_COOL`: heater OFF; open handle → pulse; cool-ready → pump 0 + `LT0`; OLED steam layout; `B3` = `enterSteam()`.
