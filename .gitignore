@@ -1,5 +1,4 @@
 plotter_venv
-logs
 
 # C++ / Arduino build artifacts
 build/
