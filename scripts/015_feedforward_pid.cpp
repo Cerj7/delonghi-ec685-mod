@@ -58,7 +58,7 @@ const float TARGET_MAX_C = 105.0f;      // Верхній край потенц�
 const float TARGET_OFF_BAND_C = 1.0f;   // Біля мінімуму = нагрів OFF (не тримати 20 °C)
 // Dual steam targets (FR-032): ready/HS0 = 120; flow/handle-open = 132.
 const float STEAM_READY_TARGET_C = 120.0f;  // Нагрів / HS0 / auto-HS1 (ручка закрита)
-const float STEAM_FLOW_TARGET_C = 132.0f;   // Підтримка під час STEAM_FLOW (ручка відкрита)
+const float STEAM_FLOW_TARGET_C = 145.0f;   // Підтримка під час STEAM_FLOW (ручка відкрита)
 // Legacy alias = ready target; не використовувати як ціль у STEAM_FLOW (T080).
 const float STEAM_TARGET_C = STEAM_READY_TARGET_C;
 // FR-011: HS0 = Tt ≥ STEAM_READY_TARGET_C (без верхньої смуги). STEAM_READY_BAND_C не
@@ -74,7 +74,7 @@ const float HEAT_UP_OVERSHOOT_OK_C = 5.0f;
 // Аварійний поріг перегріву термоблоку (FR-013 / FR-018 / T032): якщо Tt ≥ цього
 // значення → ТЕН OFF, помпа 0, OLED «FAULT», скидання лише power cycle.
 // MUST бути строго вище STEAM_FLOW_TARGET_C (FR-032 / contracts/tunable-constants.md).
-const float SAFETY_CUTOFF_C = 145.0f;
+const float SAFETY_CUTOFF_C = 150.0f;
 const float TEMP_VALID_MIN_C = 1.0f;    // Нижня правдоподібність термопари
 const float TEMP_VALID_MAX_C = 200.0f;  // Верхня правдоподібність термопари
 

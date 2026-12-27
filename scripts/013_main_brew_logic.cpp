@@ -28,7 +28,7 @@
 //   8. Захист: невалідне/залипле показання термопари або перегрів → ТЕН OFF.
 //
 // Піни — за pinout у readme.md (після перенесення термопар):
-//   D2  Zero-Cross диммера (INT0, Timer1)
+//   D2  Zero-Cross диммера (фіксовано бібліотекою AC_Dimmer, INT0)
 //   D3  GATE диммера → симистор помпи
 //   D4  SSR ТЕНу — вихід часового ШІМ (HIGH = нагрів)
 //   D5  флоуметр — PCINT pulse counter (WaterCounter)
@@ -47,11 +47,12 @@
 //   1. Adafruit GFX Library
 //   2. Adafruit SSD1306
 //   3. MAX6675 library (by Adafruit)
-//   4. NeoSWSerial (панель UART @ 19200). Обов'язково в NeoSWSerial.h увімкнути
+//   4. AC_dimmer-dmr-0.2.1 (zip з https://github.com/serhiy23412/AC_dimmer-dmr-0.2.1)
+//   5. NeoSWSerial (панель UART @ 19200). Обов'язково в NeoSWSerial.h увімкнути
 //      NEOSWSERIAL_EXTERNAL_PCINT — інакше бібліотека займає всі PCINT* і
 //      конфліктує з ISR флоуметра на D5 (__vector_5). Скетч сам: PCINT0→panel,
 //      PCINT2→flowmeter. (SoftwareSerial має ту саму проблему.)
-//   5. EEPROM (декальцинація)
+//   6. EEPROM (декальцинація)
 //
 // Спека / план: specs/001-main-brew-logic/; docs/main-brew-logic.md (пізніше)
 
@@ -59,8 +60,8 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <max6675.h>
+#include <AC_Dimmer.h>
 #include <avr/wdt.h>
-#include <util/atomic.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -218,7 +219,6 @@ MAX6675 thermoT(THERMO_SCK, THERMO_CS_BLOCK, THERMO_SO);
 MAX6675 thermoWater(THERMO_SCK, THERMO_CS_TANK, THERMO_SO);
 
 // --- Піни ---
-#define DIMMER_ZERO_CROSS_PIN 2
 #define DIMMER_GATE_PIN 3
 #define HEATER_PIN 4
 #define FLOWMETER_PIN 5
@@ -227,6 +227,7 @@ MAX6675 thermoWater(THERMO_SCK, THERMO_CS_TANK, THERMO_SO);
 
 #define PUMP_POT_PIN A0
 #define TEMP_POT_PIN A1
+#define PUMP_DIMMER 0  // номер каналу диммера в AC_Dimmer (від 0)
 
 NeoSWSerial panel(PANEL_RX_PIN, PANEL_TX_PIN);
 
@@ -264,7 +265,7 @@ uint8_t zeroTempStreak = 0;
 // potPumpPercent — A0 → PUMP_MIN_PCT…PUMP_MAX_PCT (для FLOW); pumpCommandPct — фактична команда.
 uint8_t potPumpPercent = PUMP_MIN_PCT;
 uint8_t pumpCommandPct = PUMP_OFF_PCT;
-volatile uint8_t pumpDimmerLevel = 0;  // loop записує, ISR переходу через нуль читає
+uint8_t pumpDimmerLevel = 0;  // фактично застосований рівень диммера
 float pumpPercentFiltered = 0.0f;  // згладжена позиція ручки A0, 0…100
 
 // --- Стан: уставки (data-model TemperatureSetpoint) ---
@@ -537,63 +538,25 @@ uint8_t powerPercentToDimmerLevel(uint8_t percent) {
   return 0;
 }
 
-// Nano 16 MHz, Timer1 / 8: 0.5 мкс/такт. Фазова затримка та ширина
-// імпульсу як в AC_Dimmer. Окремі переривання лишають UART доступним
-// протягом 30 мкс між фронтами GATE (один біт панелі триває 52 мкс).
-const uint16_t DIMMER_ZERO_DELAY_TICKS = 19850;
-const uint8_t DIMMER_TICKS_PER_LEVEL = 77;
-const uint8_t DIMMER_GATE_PULSE_TICKS = 60;
-
-void onPumpZeroCross() {
-  digitalWrite(DIMMER_GATE_PIN, LOW);
-  TIMSK1 = 0;
-  TCNT1 = 0;
-  const uint8_t level = pumpDimmerLevel;
-  if (level != 0) {
-    OCR1A = DIMMER_ZERO_DELAY_TICKS - DIMMER_TICKS_PER_LEVEL * level;
-    TIFR1 = _BV(OCF1A);
-    TIMSK1 = _BV(OCIE1A);
-  }
-}
-
-ISR(TIMER1_COMPA_vect) {
-  digitalWrite(DIMMER_GATE_PIN, HIGH);
-  OCR1B = TCNT1 + DIMMER_GATE_PULSE_TICKS;
-  TIFR1 = _BV(OCF1B);
-  TIMSK1 = _BV(OCIE1B);
-}
-
-ISR(TIMER1_COMPB_vect) {
-  digitalWrite(DIMMER_GATE_PIN, LOW);
-  TIMSK1 = 0;
-}
-
-void setupPumpDimmer() {
-  digitalWrite(DIMMER_GATE_PIN, LOW);
-  pinMode(DIMMER_GATE_PIN, OUTPUT);
-  pinMode(DIMMER_ZERO_CROSS_PIN, INPUT);
-  TIMSK1 = 0;
-  TCCR1A = 0;
-  TCCR1B = _BV(CS11);
-  attachInterrupt(digitalPinToInterrupt(DIMMER_ZERO_CROSS_PIN), onPumpZeroCross, RISING);
-}
-
+// AC_Dimmer пише в спільний масив, який читає ISR zero-cross. Виклик робимо
+// атомарно, щоб ISR не побачив напівоновлене значення.
 void setPumpLevel(uint8_t level) {
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    pumpDimmerLevel = level;
-    if (level == 0) {
-      TIMSK1 = 0;
-      digitalWrite(DIMMER_GATE_PIN, LOW);
-    }
-  }
+  noInterrupts();
+  Dimm_value(PUMP_DIMMER, level);
+  interrupts();
+  pumpDimmerLevel = level;
 }
 
 void applyPumpPercent(uint8_t percent) {
   const uint8_t level = powerPercentToDimmerLevel(percent);
   const int16_t delta = (int16_t)level - (int16_t)pumpDimmerLevel;
-  if (delta >= DIMMER_HYSTERESIS || delta <= -DIMMER_HYSTERESIS ||
-      (level == 0 && delta != 0)) {
-    setPumpLevel(level);
+  if (delta >= DIMMER_HYSTERESIS || delta <= -DIMMER_HYSTERESIS || percent == PUMP_OFF_PCT) {
+    // OFF always forces level 0 (bypass hysteresis so stop is immediate).
+    if (percent == PUMP_OFF_PCT) {
+      setPumpLevel(0);
+    } else {
+      setPumpLevel(level);
+    }
   }
 }
 
@@ -2468,7 +2431,17 @@ void setup() {
   resetFlowPulses();
   loadDecalcFromEeprom();
 
-  setupPumpDimmer();
+  // Диммер: Zero-Cross = D2 (всередині бібліотеки), GATE = D3.
+  // Переривання вимкнені на час ініціалізації: інакше перший zero-cross може
+  // прийти до того, як бібліотека отримає валідний pin (масив sort_vals
+  // заповнюється лише в Dimmer_init_end).
+  noInterrupts();
+  Dimmer_init_begin();
+  Dimmer_pin_assign(PUMP_DIMMER, DIMMER_GATE_PIN);
+  Dimmer_init_end();
+  Dimm_value(PUMP_DIMMER, 0);
+  interrupts();
+  pumpDimmerLevel = 0;
 
   // OLED: шина I2C. Adafruit_SSD1306 сама викликає Wire.begin() і тримає
   // 400 кГц під час передачі кадру (128×32 ≈ 512 байт ≈ 12 мс).
