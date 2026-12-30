@@ -74,7 +74,7 @@ const float HEAT_UP_OVERSHOOT_OK_C = 5.0f;
 // Аварійний поріг перегріву термоблоку (FR-013 / FR-018 / T032): якщо Tt ≥ цього
 // значення → ТЕН OFF, помпа 0, OLED «FAULT», скидання лише power cycle.
 // MUST бути строго вище STEAM_FLOW_TARGET_C (FR-032 / contracts/tunable-constants.md).
-const float SAFETY_CUTOFF_C = 150.0f;
+const float SAFETY_CUTOFF_C = 155.0f;
 const float TEMP_VALID_MIN_C = 1.0f;    // Нижня правдоподібність термопари
 const float TEMP_VALID_MAX_C = 200.0f;  // Верхня правдоподібність термопари
 
@@ -86,8 +86,8 @@ const unsigned long READY_HOLD_MS = 1000;            // Утримання в с
 const unsigned long COLD_FLUSH_MS = 3000;            // Тривалість холодного проливу B1 (FR-004)
 const unsigned long PREINFUSION_MS = 2000;           // Тривалість преінфузії (FR-004, SC-002)
 const unsigned long PREINFUSION_PAUSE_MS = 2000;     // Пауза після преінфузії (FR-004, SC-002)
-const unsigned long STEAM_PULSE_ON_MS = 100;         // Імпульс помпи пару ON (SC-006)
-const unsigned long STEAM_PULSE_OFF_MS = 880;       // Імпульс помпи пару OFF (SC-006)
+const unsigned long STEAM_PULSE_ON_MS = 110;         // Імпульс помпи пару ON (SC-006)
+const unsigned long STEAM_PULSE_OFF_MS = 780;       // Імпульс помпи пару OFF (SC-006)
 // FR-014 / SC-007: Idle→LT1 вимкнено (session 4). 0 = вимкнено. Залишено як
 // Tunable на випадок стенду — contracts/tunable-constants.md.
 const unsigned long STEAM_IDLE_EXIT_MS = 0;
