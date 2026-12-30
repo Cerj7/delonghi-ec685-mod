@@ -101,7 +101,10 @@ const unsigned long OLED_INTERVAL_MS = 200;          // Оновлення OLED 
 const unsigned long BREW_DISPLAY_INTERVAL_MS = 500;  // OLED heat/ready/brew/flush (SC-004/016/017; FR-008/033/034)
 const unsigned long SERIAL_INTERVAL_MS = 500;        // Періодичний USB-лог
 const unsigned long WATCHDOG_TIMEOUT_MS = 2000;      // WDT (апаратно: WDTO_2S)
-const unsigned long BUTTON_REACT_MAX_MS = 300;       // Цільовий SLA зупинки (SC-003/SC-006; тест)
+const unsigned long BUTTON_REACT_MAX_MS = 300;       // SLA ручки пари / авто-HS1 / STEAM_COOL і старту/стопу/steam-exit B2 (SC-002/003/006/007)
+// ESPRESSO_BUTTON_REACT_MAX_MS (SC-003): SLA зупинки повторним класифікованим B1
+// = панельний BTN_DOUBLE_CLICK_MS + debounce + UART. До B2 не застосовується.
+// Не таймер жестів на 015; BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS живуть лише на 011.
 const unsigned long TIMING_TOLERANCE_MS = 200;       // Допуск стендових перевірок (SC-002/SC-007)
 
 // --- Powers (%) ---
@@ -1290,11 +1293,12 @@ void sendToPanel(const char *code) {
   Serial.println(code);
 }
 
-// Steam exit (session 4 / FR-014/028 / T072): ONLY from B1/B2 in HS1/HS0/
-// STEAM_FLOW (steam-hold SS0). MUST NOT call from handle-close SS0, idle,
-// B3, or Tt drop in STEAM_FLOW. Body: stop pulses → espresso target → LT1/
-// STEAM_COOL with heater OFF. Pulse/ready loop in STEAM_COOL = T073.
-// contracts/main-fsm.md — coolOrReady()
+// Steam exit (session 4 / FR-014/028 / T072 / T129): ONLY from classified B1
+// or immediate B2 in HS1/HS0/STEAM_FLOW (steam-hold SS0). B2 steam-exit SLA
+// ≤ BUTTON_REACT_MAX_MS (no 600 ms / 2 s wait on main). MUST NOT call from
+// D1/L1, handle-close SS0, idle, B3, or Tt drop in STEAM_FLOW. Body: stop
+// pulses → espresso target → LT1/STEAM_COOL with heater OFF. Pulse/ready
+// loop in STEAM_COOL = T073. contracts/main-fsm.md — coolOrReady()
 void coolOrReady() {
   // FR-018: FAULT latched until power cycle — never auto-recover via coolOrReady
   if (machineState == FAULT) {
@@ -1344,7 +1348,7 @@ void startColdFlush() {
 }
 
 // FR-005 / SC-003 / T067: repeat B1 @ COLD_FLUSH → early stop
-// (PUMP_OFF_PCT, P10, ESPRESSO_READY; бюджет реакції ≤ BUTTON_REACT_MAX_MS).
+// (PUMP_OFF_PCT, P10, ESPRESSO_READY; бюджет реакції ≤ ESPRESSO_BUTTON_REACT_MAX_MS).
 void stopColdFlush() {
   setPumpPercent(PUMP_OFF_PCT);
   sendToPanel("P10");
@@ -1361,7 +1365,7 @@ void startBrew2() {
   setPumpPercent(PREINFUSION_PCT);
 }
 
-// FR-007 / SC-003 / T024: repeat B2 @ BREW_2 → pump off, P20, ESPRESSO_READY
+// FR-007 / SC-003 / T024 / T128: repeat B2 @ BREW_2 → pump off, P20, ESPRESSO_READY
 // (цільовий бюджет реакції: BUTTON_REACT_MAX_MS).
 void stopBrew2() {
   setPumpPercent(PUMP_OFF_PCT);
@@ -1647,9 +1651,10 @@ void onPanelButton(char code) {
       break;
 
     case STEAM_HEAT:
-      // FR-010/014/021/022 / T070: B1/B2 → coolOrReady() (ONLY steam exit to LT1);
+      // FR-010/014/021/022 / T070 / T129: classified B1 or immediate B2 →
+      // coolOrReady() (ONLY steam exit to LT1). B2 SLA ≤ BUTTON_REACT_MAX_MS.
       // B3 ignore (supersedes T028 B3-cancel). B1 MUST NOT start cold flush (FR-004).
-      // T011: steam — ignore B3 for DESCALE_HOLD
+      // T011: steam — ignore B3 for DESCALE_HOLD. D1/L1 never reach here.
       if (code == '1' || code == '2') {
         coolOrReady();
       }
@@ -1657,9 +1662,10 @@ void onPanelButton(char code) {
       break;
 
     case STEAM_READY:
-      // FR-010/014/021/022 / T070: B1/B2 → coolOrReady(); B3 ignore (NOT cancel, NOT SS1).
+      // FR-010/014/021/022 / T070 / T129: classified B1 or immediate B2 →
+      // coolOrReady(); B2 SLA ≤ BUTTON_REACT_MAX_MS. B3 ignore (NOT cancel, NOT SS1).
       // Supersedes T029 B3-cancel. B1 @ HS0/SS0 is steam-exit, not flush (FR-004).
-      // T011: steam — ignore B3 for DESCALE_HOLD
+      // T011: steam — ignore B3 for DESCALE_HOLD. D1/L1 never reach here.
       if (code == '1' || code == '2') {
         coolOrReady();
       }
@@ -1667,9 +1673,10 @@ void onPanelButton(char code) {
       break;
 
     case STEAM_FLOW:
-      // FR-010/014/021/022 / T070: B1/B2 → coolOrReady(); B3 ignore.
+      // FR-010/014/021/022 / T070 / T129: classified B1 or immediate B2 →
+      // coolOrReady(); B2 SLA ≤ BUTTON_REACT_MAX_MS. B3 ignore.
       // B1/B2 MUST NOT start cold flush (FR-004); supersedes T031/T050 B1-ignore here.
-      // T011: steam — ignore B3 for DESCALE_HOLD
+      // T011: steam — ignore B3 for DESCALE_HOLD. D1/L1 never reach here.
       if (code == '1' || code == '2') {
         coolOrReady();
       }
@@ -2161,6 +2168,7 @@ void handlePanelByte(char c) {
       linkBuf[linkLen] = '\0';
 
       // Ingress ≤ LINK_CODE_MAX_LEN: B1/B2/B3 press + R3 «пар» release
+      // + D1/D2/L1/L2 classified espresso gestures (FR-035/036: main ignore).
       // (contracts/panel-hold-uart.md). Unknown codes → USB log only.
       if (linkLen == 2 && linkBuf[0] == 'B' &&
           (linkBuf[1] == '1' || linkBuf[1] == '2' || linkBuf[1] == '3')) {
@@ -2169,6 +2177,13 @@ void handlePanelByte(char c) {
         onPanelButton(linkBuf[1]);
       } else if (linkLen == 2 && linkBuf[0] == 'R' && linkBuf[1] == '3') {
         onPanelSteamRelease();
+      } else if (linkLen == 2 &&
+                 (linkBuf[0] == 'D' || linkBuf[0] == 'L') &&
+                 (linkBuf[1] == '1' || linkBuf[1] == '2')) {
+        // D*/L* : USB log only; MUST NOT call onPanelButton / coolOrReady /
+        // change pump/mode/LED (FR-035 / T129).
+        Serial.print(F("← panel (ignore gesture) "));
+        Serial.println(linkBuf);
       } else {
         Serial.print(F("← panel (unknown) "));
         Serial.println(linkBuf);

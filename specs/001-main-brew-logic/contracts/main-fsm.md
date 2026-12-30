@@ -4,6 +4,10 @@
 
 Оновлено після clarify 2026-11-15: dual steam targets (120 / 128), pot ranges, OLED layouts; HE1/HE0 FR-034 + shared OLED labels.
 
+Оновлено після clarify 2026-12-27: `B1` — одиночний жест «1» після класифікації на панелі; `D1`/`L1` ігноруються.
+
+Оновлено після clarify 2026-12-30: `B2` — confirmed press «2» одразу; зупинка `BREW_2` через `B2` ≤ `BUTTON_REACT_MAX_MS` (300 мс); зупинка `COLD_FLUSH` через `B1` ≤ `ESPRESSO_BUTTON_REACT_MAX_MS`.
+
 ## States
 
 ```
@@ -133,17 +137,21 @@ Idle-автовихід: **вимкнено** (`STEAM_IDLE_EXIT_MS=0`).
 
 ## Button matrix (must)
 
-| State | B1 | B2 | B3 |
-| --- | --- | --- | --- |
-| ESPRESSO_HEAT | ignore | ignore | ignore |
-| ESPRESSO_READY | cold flush | brew 2 | enterSteam |
-| COLD_FLUSH | stop early | ignore | ignore |
-| BREW_2 | ignore | stop | ignore |
-| STEAM_HEAT | coolOrReady | coolOrReady | ignore |
-| STEAM_READY | coolOrReady | coolOrReady | ignore |
-| STEAM_FLOW | coolOrReady | coolOrReady | ignore |
-| STEAM_COOL | ignore | ignore | enterSteam |
-| FAULT | ignore | ignore | ignore |
+`B1` нижче = одиночний жест «1» після класифікації. `B2` = confirmed press «2» одразу. `D1`/`L1` у **будь-якому** стані цієї фічі = ignore (без зміни помпи / режиму / LED). `D2`/`L2` панель не шле; якщо прийдуть — ignore.
+
+| State | B1 | B2 | B3 | D1/L1 |
+| --- | --- | --- | --- | --- |
+| ESPRESSO_HEAT | ignore | ignore | ignore | ignore |
+| ESPRESSO_READY | cold flush | brew 2 | enterSteam* | ignore |
+| COLD_FLUSH | stop early | ignore | ignore | ignore |
+| BREW_2 | ignore | stop | ignore | ignore |
+| STEAM_HEAT | coolOrReady | coolOrReady | ignore | ignore |
+| STEAM_READY | coolOrReady | coolOrReady | ignore | ignore |
+| STEAM_FLOW | coolOrReady | coolOrReady | ignore | ignore |
+| STEAM_COOL | ignore | ignore | enterSteam | ignore |
+| FAULT | ignore | ignore | ignore | ignore |
+
+\* На робочій `015` `B3` з heat/ready армує descale-hold (`002`); short steam лишається через `R3`. Матриця `B1`/`B2` не змінюється; змінюється лише момент кадру `B2`.
 
 ## Pump authority
 

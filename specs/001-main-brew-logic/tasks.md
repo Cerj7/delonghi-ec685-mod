@@ -6,9 +6,9 @@
 
 **Tests**: Manual stand validation only (per research.md / quickstart.md). No automated unit/contract test tasks.
 
-**Organization**: Tasks are grouped by user story. **Phase 14 = DONE** (clarify 2026-11-15: HE1/HE0 OLED FR-034 + shared labels; desk-check); Phase 13 = dual steam/pot/OLED layouts done; Phase 12 = session 4 done; Phases 1–11 = baseline. Physical stand → T040.
+**Organization**: Tasks are grouped by user story. **Phase 16 = CURRENT** (clarify/plan 2026-12-30: immediate `B2` on confirmed press «2»; classifier only on «1» → `B1`/`D1`/`L1`). Phase 15 = DONE for code/docs 2026-12-27 (classified both buttons); physical T117 **superseded** by T139. Phase 14 = DONE (HE1/HE0 OLED FR-034 + shared labels; desk-check); Phase 13 = dual steam/pot/OLED layouts done; Phase 12 = session 4 done; Phases 1–11 = baseline. Physical stand → T040 + T139.
 
-**Delta scope (Phase 14)**: `scripts/013_main_brew_logic.cpp` + `docs/main-brew-logic.md` sync to plan/contracts after HE1/HE0 clarify (`FR-034`, shared OLED labels for FR-008/029/034). **Не змінювати** стендові ПІ Kp/Ki/FF.
+**Delta scope (Phase 16)**: `scripts/011_button_panel_ui.cpp` (зняти класифікатор «2»; `B2` на confirmed press; класифікатор лишити лише для «1»), `scripts/015_feedforward_pid.cpp` (SLA `B2` = `BUTTON_REACT_MAX_MS`; `D1`/`L1` ignore; `D2`/`L2` якщо прийдуть — ignore, не як `B2`), стенд `scripts/012_main_panel_link.cpp`, docs/user-guide. `013` — лише якщо ще збирається. Дії `D1`/`L1` — out of scope. **Не змінювати** стендові ПІ Kp/Ki/FF. **Не** переносити hold «пар» 1 с / 10 с на панель. `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` стосуються лише «1».
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -18,9 +18,11 @@
 
 ## Path Conventions
 
-- Primary deliverable: `scripts/013_main_brew_logic.cpp` (monolithic sketch)
-- Docs: `docs/main-brew-logic.md`, feature artifacts under `specs/001-main-brew-logic/`
-- References (read-only): `scripts/006_thermoblock_pi_heater.cpp`, `scripts/012_main_panel_link.cpp`, `docs/button-panel-protocol.md`
+- Primary deliverables (Phase 16): `scripts/011_button_panel_ui.cpp` + `scripts/015_feedforward_pid.cpp`
+- Historical main sketch: `scripts/013_main_brew_logic.cpp` (база `001`; оновити парсер лише якщо ще збирається)
+- Stand helper: `scripts/012_main_panel_link.cpp`
+- Docs: `docs/button-panel-protocol.md`, `docs/button-panel-ui.md`, `docs/user-guide-015.md`, `docs/main-brew-logic.md`, `docs/feedforward-pid.md`
+- Feature artifacts: `specs/001-main-brew-logic/` (зокрема `contracts/panel-gestures.md`)
 
 ---
 
@@ -152,7 +154,7 @@
 - [X] T037 [P] Complete `docs/main-brew-logic.md` (FSM summary, Tunables table pointer, Serial service commands, stand wiring, differences vs protocol example for `B3`@`HS0`)
 - [X] T038 [P] Update `readme.md` to list `013_main_brew_logic.cpp` and link `docs/main-brew-logic.md` / feature specs
 - [X] T039 Run magic-literal compliance check (`rg` for business literals like 120/2000/4000/40/500/1000/28/20.0/12.5/12.0/0.20/0.125/0.12 outside Tunables) on `scripts/013_main_brew_logic.cpp` per `contracts/tunable-constants.md` — після Phase 12 T078
-- [ ] T040 Execute quickstart scenarios S1–S7 on dual-Nano stand; fix timing/SLA gaps against SC-001…SC-017 — після Phase 14 T094; physical dual-Nano stand still required — *desk-check 2026-11-12: no serial devices; SLA logic fixes in 013 (heat-up only while Tt below target; fault clears P20/SS0; EEPROM defer in STEAM_COOL); Tunables drift synced in T041; pass criteria extended to SC-017 after T094 OLED desk-check; physical S1–S7 still required*
+- [ ] T040 Execute quickstart scenarios S1–S7 on dual-Nano stand; fix timing/SLA gaps against SC-001…SC-017 — після Phase 14 T094; physical dual-Nano stand still required — *desk-check 2026-11-12: no serial devices; SLA logic fixes in 013 (heat-up only while Tt below target; fault clears P20/SS0; EEPROM defer in STEAM_COOL); Tunables drift synced in T041; pass criteria extended to SC-017 after T094 OLED desk-check; physical S1–S7 still required. After Phase 15: run T040 on paired updated `011`+`015`; `B1`/`B2` stop SLA = `ESPRESSO_BUTTON_REACT_MAX_MS`, not 300 ms*
 - [X] T041 [P] Sync any Tunables default drift back into `specs/001-main-brew-logic/contracts/tunable-constants.md` if defaults changed during stand tuning — після T078; T077 aligns pulse ON=110 / idle=0 first — **DONE 2026-11-12**: contract defaults = firmware Tunables (stand-tuned)
 
 ---
@@ -333,6 +335,149 @@
 
 ---
 
+## Phase 15: Delta — Espresso button gestures on panel (US1–US5)
+
+**Purpose**: Розпізнавати одиночне / подвійне / довге «1»/«2» на платі кнопок; основна споживає готові коди. Одиночні дії матриці лишаються; `D*`/`L*` у цій фічі ігноруються.
+
+**Goal**:
+1. **FR-035 / FR-041**: `BTN_DOUBLE_CLICK_MS` (дефолт 600) і `BTN_LONG_PRESS_MS` (дефолт 2000) — іменовані константи на початку `011`; у класифікаторі немає літералів `600`/`2000`.
+2. **FR-036 / FR-017**: панель класифікує «1»/«2»; коди `B1`/`B2`/`D1`/`D2`/`L1`/`L2`; `B3`/`R3` без змін; кадр ≤ 3 символи.
+3. **FR-037 / FR-039 / FR-040**: `B*` лише коли жест уже не double/long; `D*` на початку другого press у вікні від першого press; `L*` у момент long, без очікування release і без `B*` після release.
+4. **FR-035**: основна ігнорує `D*`/`L*` (без помпи / режиму / LED); одиночні `B1`/`B2` зберігають матрицю.
+5. **SC-003**: зупинка повторним одиночним `B1`/`B2` ≤ `ESPRESSO_BUTTON_REACT_MAX_MS` (`BTN_DOUBLE_CLICK_MS` + debounce + UART).
+6. **FR-038 / SC-022**: приймання лише на парі оновлених `011`+`015`.
+7. Research defaults: незалежні класифікатори «1» і «2»; після `D*`/`L*` новий жест; друге press double, утримане ≥ long, дає лише `D*`.
+
+**Independent Test**:
+- **US1**: S1 + G2/G3 під час `ESPRESSO_HEAT` — помпа 0; `D*`/`L*` не змінюють стан.
+- **US2**: S2 — класифікований `B1` (якщо flush увімкнено) стартує/зупиняє пролив; `D1`/`L1` не стартують і не зупиняють.
+- **US3**: G1 + S3 — класифікований `B2` стартує/зупиняє `BREW_2`; `D2`/`L2` не змінюють пролив.
+- **US4**: S4 + G5 — `B3`/`R3` як раніше; одиночні `B1`/`B2` виводять з пару; `D*`/`L*` пару не вимикають.
+- **US5**: G5 + S5 — `D*`/`L*` не входять у декальцинацію і не скасовують її; hold 1 с / 10 с лишається на основній.
+
+**Depends on**: Phase 14 code landed; plan/contracts/quickstart refreshed 2026-12-27. Pair flash required before stand.
+
+### Setup (Phase 15)
+
+- [X] T097 Add named tunables `BTN_DOUBLE_CLICK_MS = 600` and `BTN_LONG_PRESS_MS = 2000` in the settings section at the **start** of `scripts/011_button_panel_ui.cpp` (after the existing scan/debounce constants is fine) with comments pointing to FR-035/039/040/041 and `specs/001-main-brew-logic/contracts/panel-gestures.md`; these are the only place to change the double window and long threshold
+- [X] T098 Update the file-header UART comment in `scripts/011_button_panel_ui.cpp`: panel→main now sends classified `B1`/`B2`, `D1`/`D2`, `L1`/`L2`, plus unchanged `B3`/`R3`; panel still MUST NOT measure steam hold 1 s / 10 s or send `H3`/`D3`
+
+### Foundational (Phase 15)
+
+- [X] T099 Add two independent `EspressoGestureClassifier` instances (one for `BTN_ESPRESSO_1`, one for `BTN_ESPRESSO_2`) in `scripts/011_button_panel_ui.cpp` per `specs/001-main-brew-logic/data-model.md`: fields `phase` (`IDLE` / `WAIT_SECOND` / `WAIT_GAP` / `LONG_LATCH` / `DOUBLE_LATCH`) and `t0Ms`; static RAM only; no `malloc`
+- [X] T100 Implement the per-button classifier FSM in `scripts/011_button_panel_ui.cpp` exactly per `specs/001-main-brew-logic/contracts/panel-gestures.md`: `IDLE` + confirmed press → `WAIT_SECOND` (`t0Ms=now`); still held and `(now−t0) ≥ BTN_LONG_PRESS_MS` → emit `L*` once and enter `LONG_LATCH`; release before long and `(now−t0) < BTN_DOUBLE_CLICK_MS` → `WAIT_GAP`; release before long and `(now−t0) ≥ BTN_DOUBLE_CLICK_MS` → emit `B*` and `IDLE`; second confirmed press of the **same** button with `(now−t0) ≤ BTN_DOUBLE_CLICK_MS` → emit `D*` immediately without waiting for release and enter `DOUBLE_LATCH`; `WAIT_GAP` expiry without second press → emit `B*` and `IDLE`. Use `millis()` only; MUST NOT use `delay()`; MUST NOT put literals `600` / `2000` in the classifier body
+- [X] T101 Wire confirmed press/release of espresso buttons in `handlePress` / `handleRelease` of `scripts/011_button_panel_ui.cpp` into the classifier instead of rising-edge `sendButtonEvent` for `B1`/`B2`; keep `B3` on steam press and `R3` on steam release unchanged (FR-036)
+- [X] T102 Tick both classifiers from the existing non-blocking scan loop in `scripts/011_button_panel_ui.cpp` so `WAIT_GAP` timeout and long threshold fire even with no new edge; emit UART frames `B*`/`D*`/`L*` of length 2 + `\n` (`LINK` still ≤3 chars); after `LONG_LATCH`/`DOUBLE_LATCH` release return to `IDLE` with no extra `B*`/`L*`; a later press starts a new gesture; second press of a double held ≥ `BTN_LONG_PRESS_MS` MUST NOT also emit `L*`
+- [X] T103 [P] Extend panel UART RX parse in `scripts/015_feedforward_pid.cpp` to accept `D1`/`D2`/`L1`/`L2` (still ≤`LINK_CODE_MAX_LEN`); log them on USB; MUST NOT call `onPanelButton` and MUST NOT change pump/mode/LED (FR-035); keep `B1`/`B2` → `onPanelButton` and `R3` → `onPanelSteamRelease`; MUST NOT add 600 ms / 2 s espresso-button timers on main (FR-036, SC-019)
+- [X] T104 Update the `BUTTON_REACT_MAX_MS` comment in Tunables of `scripts/015_feedforward_pid.cpp` so 300 ms remains the steam-handle / auto-`HS1` / `STEAM_COOL` SLA only; document espresso-button stop SLA as `ESPRESSO_BUTTON_REACT_MAX_MS` = panel `BTN_DOUBLE_CLICK_MS` + debounce + UART (SC-003). Do **not** copy `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` onto main as gesture timers
+- [X] T105 Confirm `onPanelButton` in `scripts/015_feedforward_pid.cpp` still applies the existing `001`/`002` matrix to classified `B1`/`B2` only (including `B1_COLD_FLUSH_ENABLED`, steam exit, descale ignore); `D*`/`L*` never reach this function
+
+### User Story 1 — Heat / ready (P1)
+
+- [X] T106 [US1] Verify in `scripts/015_feedforward_pid.cpp` that during `ESPRESSO_HEAT` classified `B1`/`B2` and ignored `D*`/`L*` still do not start pump or change target (FR-003 + FR-035); `B3` descale-hold arming stays as on current `015`. Independent test: quickstart S1 plus G2/G3 during heat
+
+### User Story 2 — Cold flush / `B1` (P1)
+
+- [X] T107 [US2] Keep classified `B1` as the only espresso-1 action path in `scripts/015_feedforward_pid.cpp` (cold flush if `B1_COLD_FLUSH_ENABLED`, otherwise current ready-state ignore; steam exit unchanged); `D1`/`L1` MUST NOT start or stop flush. If flush is enabled, early stop on repeat classified `B1` MUST complete within `ESPRESSO_BUTTON_REACT_MAX_MS` (FR-005, SC-003). Independent test: quickstart S2 + G4 for `D1`/`L1`
+
+### User Story 3 — Brew 2 / `B2` (P1)
+
+- [X] T108 [US3] Keep classified `B2` as start/stop of `BREW_2` in `scripts/015_feedforward_pid.cpp`; `D2`/`L2` MUST NOT start or stop brew. Repeat classified `B2` stop MUST complete within `ESPRESSO_BUTTON_REACT_MAX_MS` (FR-007, SC-003). Independent test: quickstart G1 + S3 — *desk-check 2026-12-27: no USB serial devices; 015 `B2`→`onPanelButton('2')` start/stop `BREW_2`; `D2`/`L2` log-only ignore; `stopBrew2()` immediate (pump 0 + `P20`); no main 600 ms/2 s espresso timers; physical G1+S3 deferred to T117*
+
+### User Story 4 — Steam (P2)
+
+- [X] T109 [US4] Keep `B3`/`R3` steam and descale-hold timing on `scripts/015_feedforward_pid.cpp` unchanged; classified `B1`/`B2` remain the only steam-exit events; `D*`/`L*` MUST NOT call `coolOrReady()` (FR-014, FR-035). Independent test: quickstart S4 + G5 — *desk-check 2026-12-27: no USB serial devices; 011 `B3` press / `R3` release, no `H3`/`D3`; 015 `B3`→`onPanelButton`, `R3`→`onPanelSteamRelease`; `DESCALE_HOLD_PROMPT_MS=1000` / `DESCALE_HOLD_ENTER_MS=10000` on main; classified `B1`/`B2` only steam-exit via `coolOrReady()` in `HS*`/`SS*`; `D*`/`L*` USB-log ignore, never `onPanelButton`/`coolOrReady()`; no main 600 ms/2 s espresso timers; physical S4+G5 deferred to T117*
+
+### User Story 5 — Decalc reminder (P3)
+
+- [X] T110 [US5] Confirm `D*`/`L*` in `scripts/015_feedforward_pid.cpp` do not send `DC*` , do not arm `DESCALE_HOLD`, and do not cancel an active descale program; `DC1`/`DC0` USB path unchanged. Independent test: quickstart G5 + S5 — *desk-check 2026-12-27: no USB serial devices; 015 `D1`/`D2`/`L1`/`L2` USB-log only, never `onPanelButton`/`onPanelSteamRelease`/`sendToPanel`/`armDescaleHold`/`enterDescalePrep`/`clearDecalcTimer`; `armDescaleHold` only from `B3` in `ESPRESSO_READY`/`ESPRESSO_HEAT`; hold cancel/`R3`/program `B3` resume unchanged; `sendToPanel("DC*")` only PREP `DC2`, phase-2 success `DC0`, uptime/`USB` `DC1`, USB `DC0`, boot/fault restore; USB `handleServiceLine` still exact `DC0`/`DC1`; `DC*` is 3 chars so not parsed as `D1`/`D2`; physical G5+S5 deferred to T117*
+
+### Polish (Phase 15)
+
+- [X] T111 [P] Extend `scripts/012_main_panel_link.cpp` to parse `R3`/`D1`/`D2`/`L1`/`L2` as logged panel events without treating `D*`/`L*` as `B*` brew starts; auto-reply MUST react only to classified `B1`/`B2`/`B3`
+- [X] T112 [P] If `scripts/013_main_brew_logic.cpp` is still assembled: extend its panel parser the same way as T103 (`D*`/`L*` ignore + log; no espresso gesture timers). Skip with a note if `013` is unused
+- [X] T113 [P] Sync `docs/button-panel-ui.md` to classified `B*`/`D*`/`L*` (no rising-edge `B1`/`B2`); mention tunables `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` at the start of `011` and paired flash with `015`
+- [X] T114 [P] Update `docs/user-guide-015.md`: одиночне «1»/«2» спрацьовує після класифікації (орієнтир до ≈ `BTN_DOUBLE_CLICK_MS` для короткого тапу); подвійне й довге натискання в цій версії нічого не змінюють; «Пар» як і раніше коротке / hold 10 с
+- [X] T115 [P] Sync `docs/main-brew-logic.md` and the pairing note in `docs/feedforward-pid.md`: working pair is updated `011`+`015`; `B1`/`B2` = single after classification; `D*`/`L*` ignored in this feature; panel `011` **is** in scope (supersedes historical “011 unchanged”)
+- [X] T116 [P] Re-read `docs/button-panel-protocol.md` and `specs/002-descaling-program/contracts/panel-hold-uart.md` against firmware after T097–T105; fix any leftover rising-edge `B1`/`B2` wording
+- [ ] T117 *(superseded 2026-12-30 by T139)* Desk-check then stand-validate Phase 15 `quickstart.md` G1–G6 and S1–S7 on **paired** updated `011`+`015`. Do **not** run this against the 2026-12-30 quickstart (G1–G3 now expect immediate `B2`, no `D2`/`L2`). Historical desk-check 2026-12-27: no USB serial; physical stand blocked
+- [X] T118 [P] Run tunable compliance `rg` on `scripts/011_button_panel_ui.cpp`: classifier body MUST NOT contain literals `600` or `2000`; those values only via `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS`. Confirm `scripts/015_feedforward_pid.cpp` has no espresso-button 600 ms / 2 s timers (`specs/001-main-brew-logic/contracts/tunable-constants.md` checks 6–7) — *compliance 2026-12-27: PASS; 011 literals only at named tunables L59–60; classifier/handlePress/tick use BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS; 015 has no 600 and no espresso 600 ms/2 s timers (2000 only PREINFUSION_*/WATCHDOG_TIMEOUT_MS/INLET_CAPTURE_MS; BTN_* names only in comments)*
+
+**Checkpoint**: Phase 15 code+docs done (T097–T116, T118). Physical T117 superseded by Phase 16 T139.
+
+---
+
+## Phase 16: Delta — Immediate `B2`; gestures only on «1» (US1–US5) 🎯 CURRENT
+
+**Purpose**: Прибрати класифікацію подвійного кліку й довгого утримання з кнопки «2 еспресо», щоб вона одразу вмикала й вимикала пролив. «1» лишає класифікатор.
+
+**Goal**:
+1. **FR-017 / FR-036 / FR-037**: confirmed press «2» на `011` одразу шле `B2`; release «2» кадру не шле; панель MUST NOT слати `D2`/`L2`.
+2. **FR-035 / FR-039 / FR-040 / FR-041**: класифікатор лишається лише для «1» (`B1`/`D1`/`L1`); `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` стосуються лише «1»; літерали `600`/`2000` заборонені в тілі класифікатора.
+3. **FR-006 / FR-007 / SC-002 / SC-003**: `B2` стартує/зупиняє `BREW_2` ≤ `BUTTON_REACT_MAX_MS` (300 мс). Два швидкі кліки «2» = два `B2` (старт, потім стоп).
+4. **FR-005 / SC-003**: `B1` як і раніше після класифікації; зупинка flush ≤ `ESPRESSO_BUTTON_REACT_MAX_MS`.
+5. **FR-014 / SC-007**: steam-exit `B2` ≤ 300 мс; `B1` після класифікації.
+6. **FR-038 / SC-022**: приймання лише на парі оновлених `011`+`015`. Панель 2026-12-27 з класифікованим `B2` не приймається.
+7. Утримання «2» ≥ 2 с не дає `L2` і не скасовує вже надісланий `B2` (SC-023).
+
+**Independent Test**:
+- **US1**: S1 — під час `ESPRESSO_HEAT` миттєвий `B2` і класифікований `B1` не вмикають помпу; `D1`/`L1` ignore.
+- **US2**: S2 + G4 — класифікований `B1` стартує/зупиняє flush (якщо увімкнено); миттєвий `B2` під час flush ignore; `D1`/`L1` не стартують flush.
+- **US3**: G1 + G2 + S3 — `B2` одразу стартує/зупиняє `BREW_2` ≤ 300 мс; два кліки «2» у вікні 600 мс дають два `B2`, без `D2`.
+- **US4**: S4 + G5 — `B3`/`R3` як раніше; миттєвий `B2` і класифікований `B1` виводять з пару; `D1`/`L1` пару не вимикають.
+- **US5**: G5 + S5 — `D1`/`L1` не входять у декальцинацію; hold 1 с / 10 с лишається на основній.
+
+**Depends on**: Phase 15 code landed; plan/contracts/quickstart refreshed 2026-12-30. Pair flash required before stand.
+
+### Setup (Phase 16)
+
+- [X] T119 Update the file-header UART comment in `scripts/011_button_panel_ui.cpp`: panel→main sends classified `B1`/`D1`/`L1` for «1», immediate `B2` on confirmed press «2», **no** `D2`/`L2`; `B3`/`R3` unchanged; panel still MUST NOT measure steam hold 1 s / 10 s or send `H3`/`D3` (`specs/001-main-brew-logic/contracts/panel-gestures.md`, FR-017) — **done 2026-12-30**: UART header aligned with Phase 16; comment-only; firmware still classifies «2» until T121–T123
+- [X] T120 Update comments on `BTN_DOUBLE_CLICK_MS` and `BTN_LONG_PRESS_MS` at the start of `scripts/011_button_panel_ui.cpp` so they apply **only** to button «1» (FR-035/039/040/041); do not change the numeric defaults 600 / 2000 unless a stand retune is requested — **done 2026-12-30**: tunable comments now apply only to «1»; defaults still 600 / 2000; classifier of «2» unchanged until T121–T123
+
+### Foundational (Phase 16)
+
+- [X] T121 Remove `espresso2Gesture` and every `espressoGesture*` call for `BTN_ESPRESSO_2` from `scripts/011_button_panel_ui.cpp` per `specs/001-main-brew-logic/data-model.md` § Espresso2Press; keep a single static `EspressoGestureClassifier` for `BTN_ESPRESSO_1` only; no `malloc` — **done 2026-12-30**: `espresso2Gesture` і всі `espressoGesture*` для «2» знято; лишився статичний `espresso1Gesture`; press/release «2» тимчасово без UART (миттєвий `B2` — T122); `015` без змін
+- [X] T122 In `handlePress` / `handleRelease` of `scripts/011_button_panel_ui.cpp`, on confirmed press `BTN_ESPRESSO_2` call `sendButtonEvent` immediately (`B2`); confirmed release «2» MUST NOT send a UART frame and MUST NOT emit `L2`; `B3` on steam press and `R3` on steam release stay unchanged (FR-036, FR-037) — **done 2026-12-30**: confirmed press «2» → `sendButtonEvent` (`B2`); confirmed release «2» без UART і без `L2`; `B3`/`R3` без змін; `espresso2Gesture` не відновлено; «1» FSM без змін (T123); `015` без змін
+- [X] T123 Keep the button-«1» classifier FSM and scan-loop tick in `scripts/011_button_panel_ui.cpp` exactly per `specs/001-main-brew-logic/contracts/panel-gestures.md` (`B1` only when the «1» gesture cannot become double/long; `D1` on second press; `L1` at `BTN_LONG_PRESS_MS`); a press of «2» MUST NOT reset the «1» classifier; MUST NOT use `delay()`; MUST NOT put literals `600` / `2000` in the classifier body — **done 2026-12-30**: FSM «1» і tick scan-loop збігаються з контрактом; `B1` лише коли жест не може стати double/long; `D1` на другому press; `L1` при `BTN_LONG_PRESS_MS`; press «2» не скидає `espresso1Gesture`; без `delay()`; без літералів 600/2000 у тілі класифікатора; код 011 не змінювався
+- [X] T124 [P] Update Tunables comments in `scripts/015_feedforward_pid.cpp`: `BUTTON_REACT_MAX_MS` (300) covers steam-handle / auto-`HS1` / `STEAM_COOL` **and** `B2` start/stop (SC-002/003/007); `ESPRESSO_BUTTON_REACT_MAX_MS` applies only to classified `B1` stop (SC-003). Do **not** copy `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` onto main as gesture timers — **done 2026-12-30**: Tunables SLA comments split (`B2` ≤ 300 ms with steam; espresso SLA only classified `B1`); `BUTTON_REACT_MAX_MS` still 300; no `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` timers on `015`; parser and stopBrew2/stopColdFlush comments untouched (T125/T128)
+- [X] T125 Confirm panel UART RX parse in `scripts/015_feedforward_pid.cpp`: `B2` → `onPanelButton`; `D1`/`L1` USB-log ignore; if `D2`/`L2` arrive, ignore and MUST NOT treat them as `B2`; MUST NOT add 600 ms / 2 s espresso-button timers on main (FR-036, SC-019) — **done 2026-12-30**: desk-check `handlePanelByte`: `B2` → `onPanelButton('2')`; `D1`/`L1`/`D2`/`L2` USB-log ignore, never `onPanelButton`; `D2`/`L2` not treated as `B2`; no 600 ms / 2 s espresso timers on `015` (2000 only PREINFUSION_*/WATCHDOG_TIMEOUT_MS/INLET_CAPTURE_MS); `015` parser code unchanged; `011` untouched; physical G1–G6 deferred to T139
+
+### User Story 1 — Heat / ready (P1)
+
+- [X] T126 [US1] Verify in `scripts/015_feedforward_pid.cpp` that during `ESPRESSO_HEAT` immediate `B2`, classified `B1`, and ignored `D1`/`L1` still do not start pump or change target (FR-003 + FR-035); `B3` descale-hold arming stays as on current `015`. Independent test: quickstart S1 plus G3/G4 during heat — **desk-check 2026-12-30**: no USB serial devices; `ESPRESSO_HEAT` early-return on `B1`/`B2` (no `startColdFlush`/`startBrew2`/`enterSteam`/`setTargetMode`); heat tick keeps `PUMP_OFF_PCT` and `pumpMayRun()` false; `D1`/`L1` (and stray `D2`/`L2`) USB-log ignore, never `onPanelButton`; `B3` still `armDescaleHold()` as current `015` (`DESCALE_HOLD` pump 0, espresso target, resume HEAT/READY); FSM not rewritten; physical S1+G3/G4 deferred to T139
+
+### User Story 2 — Cold flush / `B1` (P1)
+
+- [X] T127 [US2] Keep classified `B1` as the only espresso-1 action path in `scripts/015_feedforward_pid.cpp` (cold flush if `B1_COLD_FLUSH_ENABLED`, otherwise current ready-state ignore; steam exit unchanged); immediate `B2` during `COLD_FLUSH` MUST stay ignored; `D1`/`L1` MUST NOT start or stop flush. If flush is enabled, early stop on repeat classified `B1` MUST complete within `ESPRESSO_BUTTON_REACT_MAX_MS` (FR-005, SC-003). Independent test: quickstart S2 + G4 for `D1`/`L1` — **desk-check 2026-12-30**: no USB serial devices; `B1_COLD_FLUSH_ENABLED=false` so READY classified `B1` is ready-state ignore (no `startColdFlush`); if the flag is true, READY `B1` → `startColdFlush()` (`P11`, `COLD_FLUSH`, heater OFF); `COLD_FLUSH` + `B1` → `stopColdFlush()` immediately (pump 0 + `P10`, no main 600 ms/2 s wait; SLA = `ESPRESSO_BUTTON_REACT_MAX_MS`); immediate `B2`/`B3` during flush ignored; `D1`/`L1` (and stray `D2`/`L2`) USB-log ignore, never `onPanelButton`; steam-exit `B1` → `coolOrReady()` unchanged and independent of the flush flag; `stopColdFlush` SLA comment already `ESPRESSO_BUTTON_REACT_MAX_MS`; FSM not rewritten; physical S2+G4 deferred to T139
+
+### User Story 3 — Brew 2 / `B2` (P1)
+
+- [X] T128 [US3] Keep `B2` as start/stop of `BREW_2` in `scripts/015_feedforward_pid.cpp`; panel now delivers `B2` on confirmed press «2». Repeat `B2` stop MUST complete within `BUTTON_REACT_MAX_MS` (FR-007, SC-003). Two confirmed presses of «2» within 600 ms MUST produce two `B2` frames (start then stop), not `D2` (FR-041, SC-024). Hold «2» ≥ 2 s MUST NOT emit `L2` and MUST NOT cancel the already-sent `B2` (FR-040, SC-023). Independent test: quickstart G1 + G2 + G3 + S3 — **desk-check 2026-12-30**: no USB serial devices; 011 confirmed press «2» → immediate `B2` (`handlePress` → `sendButtonEvent`); confirmed release silent; two presses = two `B2`, no `D2`; hold ≥2 s no `L2` (scan tick classifies only «1»); 015 `B2` → `onPanelButton('2')` READY `startBrew2()` (`P21`/`BREW_2`) and BREW_2 `stopBrew2()` immediate (pump 0 + `P20`); `B1`/`B3` ignored in `BREW_2`; no main 600 ms/2 s wait; `stopBrew2` SLA comment updated to `BUTTON_REACT_MAX_MS`; FSM not rewritten; physical G1+G2+G3+S3 deferred to T139
+
+### User Story 4 — Steam (P2)
+
+- [X] T129 [US4] Keep `B3`/`R3` steam and descale-hold timing on `scripts/015_feedforward_pid.cpp` unchanged; steam-exit remains classified `B1` or immediate `B2` via `coolOrReady()`; `B2` steam-exit MUST complete within `BUTTON_REACT_MAX_MS`; `D1`/`L1` MUST NOT call `coolOrReady()` (FR-014, FR-035). Independent test: quickstart S4 + G5 — **desk-check 2026-12-30**: no USB serial devices; 011 `B3` press / `R3` release, no `H3`/`D3`; 015 `B3`→`onPanelButton`, `R3`→`onPanelSteamRelease`; `DESCALE_HOLD_PROMPT_MS=1000` / `DESCALE_HOLD_ENTER_MS=10000` on main; classified `B1` or immediate `B2` only steam-exit via `coolOrReady()` in `HS*`/`SS*`; `B2` path is same-loop `pollPanelUart` → `coolOrReady()` (pump 0, `LT1`, `STEAM_COOL`, heater OFF) with no 600 ms/2 s wait, SLA `BUTTON_REACT_MAX_MS`; `D1`/`L1` (and stray `D2`/`L2`) USB-log ignore, never `onPanelButton`/`coolOrReady()`; handle-close `SS0` / idle / `B3` / Tt drop do not call `coolOrReady()`; steam PI/targets not retuned; FSM not rewritten; comment-only SLA/parser notes; physical S4+G5 deferred to T139
+
+### User Story 5 — Decalc reminder (P3)
+
+- [X] T130 [US5] Confirm `D1`/`L1` (and any stray `D2`/`L2`) in `scripts/015_feedforward_pid.cpp` do not send `DC*`, do not arm `DESCALE_HOLD`, and do not cancel an active descale program; `B2` during a descale program still follows the `002` ignore matrix; `DC1`/`DC0` USB path unchanged. Independent test: quickstart G5 + S5 — **desk-check 2026-12-30**: no USB serial devices; `D1`/`L1`/`D2`/`L2` USB-log ignore, never `onPanelButton`/`onPanelSteamRelease`/`sendToPanel`/`armDescaleHold`/`enterDescalePrep`/`cancelDescaleHoldToEspresso`/`clearDecalcTimer`; `armDescaleHold` only from `B3` in `ESPRESSO_READY`/`ESPRESSO_HEAT`; `DESCALE_HOLD` `B1`/`B2` ignore, cancel/short-steam only via `R3`; program states ignore `B2` (no flush/brew/cancel); `sendToPanel("DC*")` only PREP `DC2`, phase-2 success `DC0`, uptime/`USB` `DC1`, USB `DC0`, boot/fault restore; USB `handleServiceLine` still exact `DC0`/`DC1`; FSM not rewritten; `015` code unchanged; physical G5+S5 deferred to T139
+
+### Polish (Phase 16)
+
+- [X] T131 [P] Update `scripts/012_main_panel_link.cpp` so auto-reply treats immediate `B2` as a brew start/stop like `B1`/`B3`; log `D1`/`L1`; if `D2`/`L2` appear, log them and MUST NOT treat them as `B2` — **done 2026-12-30**: `B2` → `onButton('2')` auto-reply `P21`/`P20` like `B1`/`B3`; `D1`/`L1` USB-log only; stray `D2`/`L2` USB-log as not-`B2`, never `onButton`; `011`/`015` untouched
+- [X] T132 [P] If `scripts/013_main_brew_logic.cpp` is still assembled: keep `B2` → `onPanelButton`, ignore stray `D2`/`L2`, and set `B2` SLA comments to `BUTTON_REACT_MAX_MS`. Skip with a note if `013` is unused — **skipped 2026-12-30**: `013` unused/historical and not assembled as the working main firmware; working pair is `011`+`015` (plan.md, research.md §13, quickstart, FR-038). `013` file left unchanged; no Phase-16 parser/SLA edits and no gesture timers copied onto `013`
+- [X] T133 [P] Sync `docs/button-panel-protocol.md` to immediate `B2` on confirmed press «2», classified `B1`/`D1`/`L1` only, and no `D2`/`L2` (`specs/001-main-brew-logic/contracts/panel-uart.md`, `contracts/panel-gestures.md`) — **done 2026-12-30**: protocol.md `B2` = confirmed press «2»; classifier/`D1`/`L1` only for «1»; panel MUST NOT send `D2`/`L2`; stray `D2`/`L2` ignore, not as `B2`; `B3`/`R3` unchanged; leftover classified-`B2` only in clearly marked 2026-12-27 historical/pairing notes
+- [X] T134 [P] Sync `docs/button-panel-ui.md`: «2» emits `B2` immediately; classifier and tunables `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` apply only to «1»; paired flash with `015` — **done 2026-12-30**: button-panel-ui.md «2» = immediate `B2` on confirmed press; classifier/`BTN_*` only for «1»; paired flash `011`+`015`; leftover classified-`B2` / `D2`/`L2` removed as current behavior
+- [X] T135 [P] Update `docs/user-guide-015.md`: «2 еспресо» спрацьовує одразу на клік (старт/стоп проливу); «1» спрацьовує після класифікації (орієнтир до ≈ `BTN_DOUBLE_CLICK_MS`); подвійне й довге «1» у цій версії нічого не змінюють; «Пар» як і раніше коротке / hold 10 с — **done 2026-12-30**: user-guide-015.md «2» = immediate click start/stop brew; «1» after classification (≈600 ms / `BTN_DOUBLE_CLICK_MS`); double/long «1» do nothing; steam still short / hold 10 s; leftover «2» waits-for-classification wording removed
+- [X] T136 [P] Sync `docs/main-brew-logic.md` and the pairing note in `docs/feedforward-pid.md`: working pair is updated `011`+`015`; `B2` = immediate press; `B1` = single after classification; `D1`/`L1` ignored; `D2`/`L2` not sent — **done 2026-12-30**: both docs pairing = updated `011`+`015`; `B2` immediate press; `B1` single after classification; `D1`/`L1` ignored; panel does not send `D2`/`L2`; leftover classified-`B2` only in Phase-15 historical / out-of-acceptance notes; protocol.md / user-guide / panel-ui left as already synced
+- [X] T137 [P] Re-read `docs/button-panel-protocol.md` and `specs/002-descaling-program/contracts/panel-hold-uart.md` against firmware after T121–T125; confirm `B2` is documented as immediate press and leftover classified-`B2` / `D2`/`L2` wording is gone — **done 2026-12-30**: re-read vs `011` handlePress/handleRelease (`B2` on confirmed press «2»; release silent; classifier/`D1`/`L1` only «1»; no `D2`/`L2`), `015` parser (`B2` → `onPanelButton`; stray `D2`/`L2` ignore, not as `B2`), `012` (`B2` auto-reply; stray `D2`/`L2` log-only). protocol.md and panel-hold-uart.md document `B2` as immediate confirmed press; current `D2`/`L2` = panel does not send; classified-`B2` only in marked 2026-12-27 superseded/pairing notes; hold 1 s / 10 s stay on main; no doc edits needed
+- [X] T138 [P] Run tunable/protocol compliance `rg` on `scripts/011_button_panel_ui.cpp`: no `espresso2Gesture`; classifier body MUST NOT contain literals `600` or `2000`; firmware MUST NOT emit frames `D2` or `L2`. Confirm `scripts/015_feedforward_pid.cpp` has no espresso-button 600 ms / 2 s timers (`specs/001-main-brew-logic/contracts/tunable-constants.md` checks 6–8) — *compliance 2026-12-30: PASS (checks 6–8). 011: no `espresso2Gesture`; literals 600/2000 only at named tunables L60–61 (`BTN_DOUBLE_CLICK_MS`/`BTN_LONG_PRESS_MS`); classifier FSM uses those names only; no UART `D2`/`L2` (quoted hits none; «2» press → immediate `B2`; gesture frames only with `'1'`). 015: no 600; 2000 only PREINFUSION_MS/PREINFUSION_PAUSE_MS/WATCHDOG_TIMEOUT_MS/INLET_CAPTURE_MS; `BTN_*` comments only, not timers. No firmware fixes.*
+- [ ] T139 Desk-check then stand-validate `specs/001-main-brew-logic/quickstart.md` G1–G6 and S1–S7 on **paired** updated `011`+`015`; G1 = immediate `B2` ≤ 300 ms; G2 = two `B2` without `D2`; G6 = change only the two panel tunables (affects «1» only) and reflash `011`. Pass: SC-002/003 (split SLA) + SC-018…SC-024 + regression of enabled matrix actions. Mixed firmware pairs and Phase-15 classified-`B2` panels are out of acceptance (FR-038). Supersedes T117 — *desk-check 2026-12-30: no USB serial (`/dev/ttyUSB*` `/dev/ttyACM*` absent; `lsusb` shows no Arduino/Nano); paired `011`+`015` source: G1–G6 + S1–S7 code paths PASS (S2 flush path present, `B1_COLD_FLUSH_ENABLED=false` so READY `B1` ignored; 015 Tunables SSOT for steam/flush/preinfusion). No firmware mismatch blocking acceptance. Physical stand still open; do not mark [X] until dual-Nano G1–G6 + S1–S7 pass.*
+
+**Checkpoint**: Phase 16 code+docs done when T119–T138 land; physical acceptance = T139 (and remaining T040 on the same paired stand)
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -342,47 +487,100 @@
 - **User Stories (Phase 3–7)**: Done (baseline; US2 brew-1 semantics **superseded** by Phase 12)
 - **Phase 9–13**: Done (code/desk-check); T040/T063 physical stand still open
 - **Phase 14 Delta (HE1/HE0 OLED + labels)**: DONE (T089–T096; physical → T040)
-- **Polish (Phase 8)**: T037/T038/T039/T041/T087 desk-check done; T040 physical dual-Nano still open (after T094)
+- **Phase 15 Delta (espresso gestures)**: DONE code/docs (T097–T116, T118); T117 superseded by T139
+- **Phase 16 Delta (immediate `B2`; gestures only on «1»)**: CURRENT (T119–T139); physical → T139 + T040 on paired `011`+`015`
+- **Polish (Phase 8)**: T037/T038/T039/T041/T087 desk-check done; T040 physical dual-Nano still open (after T094; after Phase 16 use paired firmwares)
 
-### User Story Dependencies (Phase 14)
+### User Story Dependencies (Phase 16)
 
-- **US1**: T089 → T090 (FR-034 render + route)
-- **US3**: T091 brew labels (after or parallel with T089; same file — sequential preferred)
-- **US4**: T092 steam Valve labels (same file — sequential preferred)
-- **Docs/validate**: T093 // T095 // T096 after OLED code; T094 after T089–T092
+- **Setup**: T119 → T120 (same file `011`)
+- **Foundational panel**: T121 → T122 → T123 (same file `011`, sequential; after T119–T120)
+- **Main consumer**: T124 → T125 (same file `015`; can start in parallel with T121–T123)
+- **US1**: T126 after T122+T125
+- **US2**: T127 after T123+T125
+- **US3**: T128 after T122+T125
+- **US4**: T129 after T122+T125 (`B3`/`R3` must stay untouched in T122)
+- **US5**: T130 after T125
+- **Docs/validate**: T131 // T132 // T133 // T134 // T135 // T136 // T137 // T138 after firmware; T139 last
 
-### Within Phase 14
+### User Story Dependencies (Phase 15, historical)
 
-1. T089 FR-034 heat/ready OLED helper
-2. T090 route `ESPRESSO_HEAT`/`ESPRESSO_READY` @ `BREW_DISPLAY_INTERVAL_MS`
-3. T091 brew labels // T092 steam labels (same-file sequencing)
-4. T093 docs // T095 forbidden-label grep // T096 contract comment align
-5. T094 desk-check → T040 physical stand
+- **Foundational**: T097 → T098 → T099 → T100 → T101 → T102 (same file `011`, sequential)
+- **Main consumer**: T103 → T104 → T105 (same file `015`; can start in parallel with T099–T102)
+- **US1**: T106 after T103+T105
+- **US2**: T107 after T102+T105
+- **US3**: T108 after T102+T105
+- **US4**: T109 after T102+T105 (steam `B3`/`R3` must stay untouched in T101)
+- **US5**: T110 after T103+T105
+- **Docs/validate**: T111 // T112 // T113 // T114 // T115 // T116 // T118 after firmware; T117 last
 
-### Parallel Opportunities (Phase 14)
+### Within Phase 16
 
-- After T090: T091 (brew) // T092 (steam) — same file, sequential edits preferred
-- T093 docs // T095 grep // T096 contract align after renderers land
+1. T119–T120 header + tunable comments on `011`
+2. T121–T123 remove «2» classifier; immediate `B2`; keep «1» classifier
+3. T124–T125 SLA comments + parser checks on `015` (parallel with `011`)
+4. T126–T130 story matrix checks
+5. T131–T138 docs + `012`/`013` + `rg`
+6. T139 stand (paired flash)
+
+### Within Phase 15 (historical)
+
+1. T097–T098 tunables + header on `011`
+2. T099–T102 classifier on `011`
+3. T103–T105 parser/ignore/SLA comments on `015` (parallel with `011` after T097 names exist)
+4. T106–T110 story matrix checks
+5. T111–T116 docs + `012`/`013`
+6. T118 literal sweep → T117 stand (paired flash)
+
+### Parallel Opportunities (Phase 16)
+
+- After T120: work on `011` (T121–T123) // `015` comments/parser (T124–T125) — different files
+- After firmware: T131 `012` // T132 `013` // T133–T137 docs // T138 `rg`
+- T126–T130 are same-file `015` checks — sequential preferred
+
+### Parallel Opportunities (Phase 15, historical)
+
+- After T097: work on `011` (T099–T102) // `015` parser (T103–T105) — different files
+- After firmware: T111 `012` // T112 `013` // T113–T116 docs // T118 `rg`
+- T106–T110 are same-file `015` checks — sequential preferred
 
 ---
 
-## Parallel Example: Phase 14
+## Parallel Example: Phase 16
 
 ```bash
-# After T089–T090 FR-034:
-Task: "T091 brew shared labels in 013"
-Task: "T092 steam Valve labels in 013"
+# After T119–T120 comments on 011:
+Task: "T121–T123 immediate B2 + classifier only for «1» in scripts/011_button_panel_ui.cpp"
+Task: "T124–T125 SLA comments and D2/L2 ignore in scripts/015_feedforward_pid.cpp"
 # Then:
-Task: "T093 docs/main-brew-logic.md"
-Task: "T095 forbidden-label grep"
-Task: "T096 contract/comment align"
-Task: "T094 quickstart S1/S3/S4 desk-check (SC-017)"
+Task: "T131 scripts/012_main_panel_link.cpp"
+Task: "T133 docs/button-panel-protocol.md"
+Task: "T134 docs/button-panel-ui.md"
+Task: "T135 docs/user-guide-015.md"
+Task: "T136 docs/main-brew-logic.md + docs/feedforward-pid.md"
+Task: "T138 rg D2/L2 and 600/2000 compliance"
+Task: "T139 paired stand G1–G6 + S1–S7"
 ```
 
-## Parallel Example: Polish (after Phase 14)
+## Parallel Example: Phase 15 (historical)
 
 ```bash
-Task: "T040 physical dual-Nano S1–S7 / SC-001…SC-017"
+# After T097 tunables named:
+Task: "T099–T102 classifier in scripts/011_button_panel_ui.cpp"
+Task: "T103–T105 D*/L* ignore parser in scripts/015_feedforward_pid.cpp"
+# Then:
+Task: "T111 scripts/012_main_panel_link.cpp"
+Task: "T113 docs/button-panel-ui.md"
+Task: "T114 docs/user-guide-015.md"
+Task: "T115 docs/main-brew-logic.md + docs/feedforward-pid.md"
+Task: "T118 rg 600/2000 compliance"
+Task: "T117 paired stand G1–G6 + S1–S7"
+```
+
+## Parallel Example: Polish (after Phase 16)
+
+```bash
+Task: "T040 / T139 physical dual-Nano S1–S7 + G1–G6 / SC-001…SC-024"
 ```
 
 ---
@@ -391,11 +589,19 @@ Task: "T040 physical dual-Nano S1–S7 / SC-001…SC-017"
 
 ### Current focus
 
-1. **Phase 14** T089→T096 (HE1/HE0 OLED FR-034 + shared labels)
-2. **Finish Phase 8**: T040 physical dual-Nano stand (S1–S7 + SC-013…017)
-3. T063 absorbed into T040 (hold scenarios after Phase 14)
+1. **Phase 16** T119→T139 (миттєвий `B2` на `011`, SLA/`ignore` на `015`, docs, парний стенд)
+2. **Finish physical stand**: T139 + remaining T040 on paired updated firmwares
+3. T063 absorbed into T040 (hold scenarios); G5 covers gesture vs descale regression
+4. Do **not** execute superseded T117 against the 2026-12-30 quickstart
 
-### MVP / prior delivery (historical)
+### MVP for Phase 16
+
+1. T121–T123: «2» шле `B2` одразу; класифікатор лише на «1»
+2. T124–T125: `015` як і раніше варить на `B2`; SLA `B2` = 300 мс
+3. T128 + G1/S3: клік «2» одразу стартує/зупиняє пролив
+4. Stop and validate on paired flash before docs polish
+
+### Prior delivery (historical)
 
 1. Setup + Foundational → US1…US5 baseline already landed
 2. Phase 9–11 = steam / PI / option C patches
@@ -403,33 +609,40 @@ Task: "T040 physical dual-Nano S1–S7 / SC-001…SC-017"
 4. Phase 13 = 2026-11-15 dual steam targets + OLED/pot deltas
 5. Phase 14 = HE1/HE0 telemetry + shared OLED labels
 
-### Parallel Team Strategy (delta)
+### Parallel Team Strategy (Phase 16)
 
-1. Dev A: T089–T090 FR-034 heat/ready OLED in `013`
-2. Dev B: T091–T092 brew/steam label renames in `013` (coordinate same file)
-3. Together: T093–T096 docs + grep + desk-check → T040
+1. Dev A: T119–T123 immediate `B2` + classifier «1» in `011`
+2. Dev B: T124–T125 SLA/parser notes in `015`
+3. Together: T126–T130 matrix checks, T131–T139 docs/stand
 
 ---
 
 ## Notes
 
 - [P] tasks = different files or truly independent sections; same-file [P] means no logical dependency only
-- Panel firmware `scripts/011_button_panel_ui.cpp` is **out of scope** (no tasks) — `LT1` stays LED3 double-blink
-- Full decalc UI on panel is **out of scope**; only main→panel `DC1`/`DC0` + USB service `DC0`
+- Phase 16: panel `scripts/011_button_panel_ui.cpp` **is in scope** (immediate `B2`; classifier only on «1»)
+- `LT1` stays LED3 double-blink; Phase 16 does not change LED GPIO/mux
+- `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` live only at the start of `011` and apply only to «1»; changing them requires reflashing the panel only
+- Actions for `D1`/`L1` are **out of scope** until a later spec; this feature only recognizes and ignores them. `D2`/`L2` MUST NOT be sent
+- Mixed old/new panel+main pairs are **out of acceptance** (FR-038); a Phase-15 panel that still classifies `B2` is also out of acceptance
+- Full decalc UI on panel is **out of scope**; only main→panel `DC1`/`DC0` + USB service `DC0`; steam hold 1 s / 10 s stays on main
 - Protocol example `B3`→`SS1` in ready-steam does **not** apply — `SS1` from handle only (or immediately after `HS0` if handle already open)
-- `coolOrReady()` лише **`B1`/`B2` steam-exit** — **не** з `SS0`, **не** з idle, **не** з `B3`, **не** з падіння Tt у `STEAM_FLOW`
+- `coolOrReady()` лише **`B1` після класифікації** або **миттєвий `B2`** steam-exit — **не** з `D1`/`L1`, **не** з `SS0`, **не** з idle, **не** з `B3`, **не** з падіння Tt у `STEAM_FLOW`
 - `STEAM_IDLE_EXIT_MS=0` — idle-автовихід вимкнено (session 4); T049 path obsolete
 - `B3` у `HS*`/`SS*` ignore; `B3`@`STEAM_COOL` → `enterSteam()` лишається
 - **Phase 4 / US2 (T017–T022)**: historical `BREW_1` + preinfusion wording — **superseded** by Phase 12 `COLD_FLUSH` (T065–T068); Phase 4 header/checkpoint stay as baseline archive
 - `P11`/`P10` = cold flush (не еспресо); sole espresso = `B2`/`P21`/`P20`
 - Phase 5 «same brew profile as US2» = historical (shared preinfusion machine); current sole espresso brew = US3/`BREW_2` only
-- Four PI profiles: heat-up > base; brew-flow / steam-flow = **стенд у прошивці**; forced OFF in `COLD_FLUSH`/`STEAM_COOL`; **Phase 13/14 MUST NOT retune Kp/Ki/FF**
+- Four PI profiles: heat-up > base; brew-flow / steam-flow = **стенд у прошивці**; forced OFF in `COLD_FLUSH`/`STEAM_COOL`; **Phase 13/14/15/16 MUST NOT retune Kp/Ki/FF**
 - T048 obsolete (Phase 10 T056); T028/T029 cancel-via-B3 superseded by T070
 - Commit after each delta task or logical group
-- **Phase 11 (option C)**: historical table multipliers superseded by stand Tunables; do not revert in Phase 13/14
-- **T041**: DONE historically; if Tunables drift → re-sync `tunable-constants.md`
-- **T052/T059/T063**: historical; T087 desk-check done; remaining physical validation → **T040** after Phase 14 T094
-- **Phase 13**: dual steam `STEAM_READY_TARGET_C=120` / `STEAM_FLOW_TARGET_C=128`; pots 85…105 °C / 50…100 %; OLED field sets FR-008/029/033 (labels → Phase 14)
+- **Phase 11 (option C)**: historical table multipliers superseded by stand Tunables; do not revert in Phase 13/14/15/16
+- **T041**: DONE historically; if Tunables drift → re-sync `tunable-constants.md` (gesture tunables belong in the panel section)
+- **T052/T059/T063**: historical; T087 desk-check done; remaining physical validation → **T040** + **T139** (T117 superseded)
+- **Phase 13**: dual steam `STEAM_READY_TARGET_C=120` / `STEAM_FLOW_TARGET_C=128` on historical `013`; working `015` Tunables are source of truth for current steam/cutoff/flush flags
 - **Phase 14**: FR-034 heat/ready (`Pump_current` + `Pump_target`); shared labels `T_current`/`T_target`/`Heat_power`/`Pump_*` / `Valve open|close`; short aliases if width tight; no `Pump_target` on `BREW_2`
+- **Phase 15** (historical): classified `B1`/`B2`; `D1`/`D2`/`L1`/`L2`; superseded for «2» by Phase 16
+- **Phase 16**: immediate `B2`; classifier/`D1`/`L1` only on «1»; `B2` SLA = `BUTTON_REACT_MAX_MS`; `B1` SLA = `ESPRESSO_BUTTON_REACT_MAX_MS`
 - Cold flush OLED EN string `Cold flush N s` (ASCII SSD1306); UA only if Cyrillic font added later
-- Phase 8 **T040** after Phase 14 T094 (include SC-017)
+- On working `015`, `B1_COLD_FLUSH_ENABLED` may be `false`; T107 still requires `B1` classification even if flush is disabled
+- Phase 8 **T040** after Phase 14 T094 (include SC-017); after Phase 16 run on paired `011`+`015`

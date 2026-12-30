@@ -2212,6 +2212,7 @@ void handlePanelByte(char c) {
       linkBuf[linkLen] = '\0';
 
       // Ingress ≤ LINK_CODE_MAX_LEN: B1/B2/B3 press + R3 «пар» release
+      // + D1/D2/L1/L2 classified espresso gestures (FR-035/036: main ignore).
       // (contracts/panel-hold-uart.md). Unknown codes → USB log only.
       if (linkLen == 2 && linkBuf[0] == 'B' &&
           (linkBuf[1] == '1' || linkBuf[1] == '2' || linkBuf[1] == '3')) {
@@ -2220,6 +2221,12 @@ void handlePanelByte(char c) {
         onPanelButton(linkBuf[1]);
       } else if (linkLen == 2 && linkBuf[0] == 'R' && linkBuf[1] == '3') {
         onPanelSteamRelease();
+      } else if (linkLen == 2 &&
+                 (linkBuf[0] == 'D' || linkBuf[0] == 'L') &&
+                 (linkBuf[1] == '1' || linkBuf[1] == '2')) {
+        // D*/L* : USB log only; MUST NOT call onPanelButton / change pump/mode/LED
+        Serial.print(F("← panel (ignore gesture) "));
+        Serial.println(linkBuf);
       } else {
         Serial.print(F("← panel (unknown) "));
         Serial.println(linkBuf);
