@@ -6,9 +6,9 @@
 
 **Tests**: Manual stand validation only (per research.md / quickstart.md). No automated unit/contract test tasks.
 
-**Organization**: Tasks are grouped by user story. **Phase 16 = CURRENT** (clarify/plan 2026-12-30: immediate `B2` on confirmed press «2»; classifier only on «1» → `B1`/`D1`/`L1`). Phase 15 = DONE for code/docs 2026-12-27 (classified both buttons); physical T117 **superseded** by T139. Phase 14 = DONE (HE1/HE0 OLED FR-034 + shared labels; desk-check); Phase 13 = dual steam/pot/OLED layouts done; Phase 12 = session 4 done; Phases 1–11 = baseline. Physical stand → T040 + T139.
+**Organization**: Tasks are grouped by user story. **Phase 17 = CURRENT** (clarify/plan 2026-12-30 warmup: `ESPRESSO_WARMUP_TARGET_C` = 110 °C until the first pour completes). Phase 16 = DONE for code/docs (immediate `B2`); physical T139 **superseded** by T163. Phase 15 = DONE for code/docs 2026-12-27; T117 superseded by T139. Phase 14 = DONE (HE1/HE0 OLED FR-034); Phase 13 = dual steam/pot/OLED; Phase 12 = session 4; Phases 1–11 = baseline. Physical stand → T040 + T163.
 
-**Delta scope (Phase 16)**: `scripts/011_button_panel_ui.cpp` (зняти класифікатор «2»; `B2` на confirmed press; класифікатор лишити лише для «1»), `scripts/015_feedforward_pid.cpp` (SLA `B2` = `BUTTON_REACT_MAX_MS`; `D1`/`L1` ignore; `D2`/`L2` якщо прийдуть — ignore, не як `B2`), стенд `scripts/012_main_panel_link.cpp`, docs/user-guide. `013` — лише якщо ще збирається. Дії `D1`/`L1` — out of scope. **Не змінювати** стендові ПІ Kp/Ki/FF. **Не** переносити hold «пар» 1 с / 10 с на панель. `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` стосуються лише «1».
+**Delta scope (Phase 17)**: `scripts/015_feedforward_pid.cpp` only (`ESPRESSO_WARMUP_TARGET_C`, RAM `firstEspressoPourDone`, `espressoHoldTargetC()`, `HE0`/`LT0`, `espressoOff` after first pour, first `COLD_FLUSH` heater hold 110 °C, OLED `T_tar` via `activeTargetC`). Panel `scripts/011_button_panel_ui.cpp` **unchanged**. Docs: `docs/user-guide-015.md` (already drafted in plan; verify), `docs/main-brew-logic.md`, `docs/feedforward-pid.md`, `readme.md`. `013`/`012` — skip unless still assembled. **Do not** retune stand PI Kp/Ki/FF. **Do not** raise `TARGET_MAX_C`. Literal `110` only via `ESPRESSO_WARMUP_TARGET_C`. On working `015`, `B1_COLD_FLUSH_ENABLED=false`, so the practical first pour is `B2`; the first-flush heater rule still MUST be implemented for when flush is enabled.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -18,11 +18,12 @@
 
 ## Path Conventions
 
-- Primary deliverables (Phase 16): `scripts/011_button_panel_ui.cpp` + `scripts/015_feedforward_pid.cpp`
-- Historical main sketch: `scripts/013_main_brew_logic.cpp` (база `001`; оновити парсер лише якщо ще збирається)
-- Stand helper: `scripts/012_main_panel_link.cpp`
-- Docs: `docs/button-panel-protocol.md`, `docs/button-panel-ui.md`, `docs/user-guide-015.md`, `docs/main-brew-logic.md`, `docs/feedforward-pid.md`
-- Feature artifacts: `specs/001-main-brew-logic/` (зокрема `contracts/panel-gestures.md`)
+- Primary deliverable (Phase 17): `scripts/015_feedforward_pid.cpp`
+- Panel `scripts/011_button_panel_ui.cpp`: out of scope for Phase 17 (no warmup change)
+- Historical main sketch: `scripts/013_main_brew_logic.cpp` (оновити лише якщо ще збирається)
+- Stand helper: `scripts/012_main_panel_link.cpp` (без логіки температури)
+- Docs: `docs/user-guide-015.md`, `docs/main-brew-logic.md`, `docs/feedforward-pid.md`, `readme.md`
+- Feature artifacts: `specs/001-main-brew-logic/` (зокрема `contracts/main-fsm.md`, `contracts/tunable-constants.md`, `quickstart.md`)
 
 ---
 
@@ -154,7 +155,7 @@
 - [X] T037 [P] Complete `docs/main-brew-logic.md` (FSM summary, Tunables table pointer, Serial service commands, stand wiring, differences vs protocol example for `B3`@`HS0`)
 - [X] T038 [P] Update `readme.md` to list `013_main_brew_logic.cpp` and link `docs/main-brew-logic.md` / feature specs
 - [X] T039 Run magic-literal compliance check (`rg` for business literals like 120/2000/4000/40/500/1000/28/20.0/12.5/12.0/0.20/0.125/0.12 outside Tunables) on `scripts/013_main_brew_logic.cpp` per `contracts/tunable-constants.md` — після Phase 12 T078
-- [ ] T040 Execute quickstart scenarios S1–S7 on dual-Nano stand; fix timing/SLA gaps against SC-001…SC-017 — після Phase 14 T094; physical dual-Nano stand still required — *desk-check 2026-11-12: no serial devices; SLA logic fixes in 013 (heat-up only while Tt below target; fault clears P20/SS0; EEPROM defer in STEAM_COOL); Tunables drift synced in T041; pass criteria extended to SC-017 after T094 OLED desk-check; physical S1–S7 still required. After Phase 15: run T040 on paired updated `011`+`015`; `B1`/`B2` stop SLA = `ESPRESSO_BUTTON_REACT_MAX_MS`, not 300 ms*
+- [ ] T040 Execute quickstart scenarios S1–S8 on dual-Nano stand; fix timing/SLA gaps against SC-001…SC-017 and SC-025 — після Phase 17 firmware; physical dual-Nano stand still required — *desk-check 2026-11-12: no serial devices; SLA logic fixes in 013 (heat-up only while Tt below target; fault clears P20/SS0; EEPROM defer in STEAM_COOL); Tunables drift synced in T041; pass criteria extended to SC-017 after T094 OLED desk-check; physical S1–S7 still required. After Phase 16: run on paired updated `011`+`015`; `B2` stop SLA = `BUTTON_REACT_MAX_MS`; `B1` stop SLA = `ESPRESSO_BUTTON_REACT_MAX_MS`. After Phase 17: include S8 and SC-025; S1 `HE0` is from 110 °C, not pot.*
 - [X] T041 [P] Sync any Tunables default drift back into `specs/001-main-brew-logic/contracts/tunable-constants.md` if defaults changed during stand tuning — після T078; T077 aligns pulse ON=110 / idle=0 first — **DONE 2026-11-12**: contract defaults = firmware Tunables (stand-tuned)
 
 ---
@@ -472,9 +473,85 @@
 - [X] T136 [P] Sync `docs/main-brew-logic.md` and the pairing note in `docs/feedforward-pid.md`: working pair is updated `011`+`015`; `B2` = immediate press; `B1` = single after classification; `D1`/`L1` ignored; `D2`/`L2` not sent — **done 2026-12-30**: both docs pairing = updated `011`+`015`; `B2` immediate press; `B1` single after classification; `D1`/`L1` ignored; panel does not send `D2`/`L2`; leftover classified-`B2` only in Phase-15 historical / out-of-acceptance notes; protocol.md / user-guide / panel-ui left as already synced
 - [X] T137 [P] Re-read `docs/button-panel-protocol.md` and `specs/002-descaling-program/contracts/panel-hold-uart.md` against firmware after T121–T125; confirm `B2` is documented as immediate press and leftover classified-`B2` / `D2`/`L2` wording is gone — **done 2026-12-30**: re-read vs `011` handlePress/handleRelease (`B2` on confirmed press «2»; release silent; classifier/`D1`/`L1` only «1»; no `D2`/`L2`), `015` parser (`B2` → `onPanelButton`; stray `D2`/`L2` ignore, not as `B2`), `012` (`B2` auto-reply; stray `D2`/`L2` log-only). protocol.md and panel-hold-uart.md document `B2` as immediate confirmed press; current `D2`/`L2` = panel does not send; classified-`B2` only in marked 2026-12-27 superseded/pairing notes; hold 1 s / 10 s stay on main; no doc edits needed
 - [X] T138 [P] Run tunable/protocol compliance `rg` on `scripts/011_button_panel_ui.cpp`: no `espresso2Gesture`; classifier body MUST NOT contain literals `600` or `2000`; firmware MUST NOT emit frames `D2` or `L2`. Confirm `scripts/015_feedforward_pid.cpp` has no espresso-button 600 ms / 2 s timers (`specs/001-main-brew-logic/contracts/tunable-constants.md` checks 6–8) — *compliance 2026-12-30: PASS (checks 6–8). 011: no `espresso2Gesture`; literals 600/2000 only at named tunables L60–61 (`BTN_DOUBLE_CLICK_MS`/`BTN_LONG_PRESS_MS`); classifier FSM uses those names only; no UART `D2`/`L2` (quoted hits none; «2» press → immediate `B2`; gesture frames only with `'1'`). 015: no 600; 2000 only PREINFUSION_MS/PREINFUSION_PAUSE_MS/WATCHDOG_TIMEOUT_MS/INLET_CAPTURE_MS; `BTN_*` comments only, not timers. No firmware fixes.*
-- [ ] T139 Desk-check then stand-validate `specs/001-main-brew-logic/quickstart.md` G1–G6 and S1–S7 on **paired** updated `011`+`015`; G1 = immediate `B2` ≤ 300 ms; G2 = two `B2` without `D2`; G6 = change only the two panel tunables (affects «1» only) and reflash `011`. Pass: SC-002/003 (split SLA) + SC-018…SC-024 + regression of enabled matrix actions. Mixed firmware pairs and Phase-15 classified-`B2` panels are out of acceptance (FR-038). Supersedes T117 — *desk-check 2026-12-30: no USB serial (`/dev/ttyUSB*` `/dev/ttyACM*` absent; `lsusb` shows no Arduino/Nano); paired `011`+`015` source: G1–G6 + S1–S7 code paths PASS (S2 flush path present, `B1_COLD_FLUSH_ENABLED=false` so READY `B1` ignored; 015 Tunables SSOT for steam/flush/preinfusion). No firmware mismatch blocking acceptance. Physical stand still open; do not mark [X] until dual-Nano G1–G6 + S1–S7 pass.*
+- [ ] T139 *(superseded 2026-12-30 by T163)* Desk-check then stand-validate Phase 16 `quickstart.md` G1–G6 and S1–S7. Do **not** run this against the warmup quickstart (S1/S3/S4/S8 now expect 110 °C until first pour). Historical desk-check 2026-12-30: no USB serial; physical stand blocked. Supersedes T117
 
-**Checkpoint**: Phase 16 code+docs done when T119–T138 land; physical acceptance = T139 (and remaining T040 on the same paired stand)
+**Checkpoint**: Phase 16 code+docs DONE (T119–T138). Physical T139 superseded by Phase 17 T163.
+
+---
+
+## Phase 17: Delta — Espresso warmup 110 °C until first pour (US1–US5) 🎯 CURRENT
+
+**Purpose**: Після увімкнення гріти термоблок до іменованої константи 110 °C і тримати цю ціль до кінця першого проливу, щоб скоротити перший прогрів групи.
+
+**Goal**:
+1. **FR-001 / SC-025**: після power-on ціль еспресо = `ESPRESSO_WARMUP_TARGET_C` (дефолт **110.0** °C), не pot A1. Pot A1 як і раніше мапиться в `espressoTargetC` у шкалі `TARGET_MIN_C`…`TARGET_MAX_C` (**85…105 °C**), але не керує ціллю до завершення першого проливу.
+2. **FR-002 / SC-001**: початковий `HE0` = `Tt ≥ espressoHoldTargetC − READY_BAND_C` протягом `READY_HOLD_MS` (без верхньої межі). До першого проливу `espressoHoldTargetC` = 110 °C; досягнення уставки pot само по собі `HE0` не дає.
+3. **FR-001 / FR-007**: перший пролив = перший успішний старт `B2` або, якщо `B1_COLD_FLUSH_ENABLED`, `B1` з `ESPRESSO_READY`. Прапорець `firstEspressoPourDone` (bool, RAM): `false` на power-on; `true` після `P20`/`P10` першого проливу з ready. Steam-exit прапорець не ставить. Не писати в EEPROM.
+4. **FR-004 / FR-027 / SC-002 / SC-010**: якщо холодний пролив є першим проливом — ТЕН тримає 110 °C базовим ПІ; інакше ТЕН forced OFF. На робочій `015` flush зараз вимкнено (`B1_COLD_FLUSH_ENABLED=false`); шлях MUST лишитись коректним, якщо flush увімкнуть.
+5. **FR-005 / FR-007**: після `P10`/`P20` першого проливу ціль = pot. Наступний пролив з ready дозволений одразу, навіть якщо `Tt` ще ≈110 °C; окремого cool-wait немає.
+6. **FR-014 / FR-028 / SC-011**: steam-exit не є першим проливом. До першого проливу `coolOrReady()` / `LT0` орієнтуються на 110 °C (`Tt ≤ espressoHoldTargetC + READY_BAND_C` / `READY_HOLD_MS`); після `LT0` ціль знову 110 °C.
+7. **FR-001 / TARGET_OFF_BAND_C**: `espressoOff` (pot біля мінімуму → ТЕН OFF) діє **лише після** `firstEspressoPourDone`. До першого проливу нагрів до 110 °C лишається увімкненим навіть якщо pot у 85…86 °C.
+8. **FR-008 / FR-034 / SC-017 / SC-025**: OLED `T_tar` показує `activeTargetC`: 110 до кінця першого проливу, далі pot.
+9. Панель `011` без змін. `SAFETY_CUTOFF_C` лишається вище парових цілей і 110 °C. Стендові ПІ не відкочувати.
+
+**Independent Test**:
+- **US1**: S1 — pot нижче 110 °C; `T_tar=110`; `HE0` не на уставці pot; кнопки під час `ESPRESSO_HEAT` ігноруються; pot у 85…86 °C не вимикає нагрів до першого проливу.
+- **US2**: S2 — якщо flush увімкнено і це перший пролив, ТЕН тримає 110 °C; після вже завершеного першого проливу ТЕН 0 %. Якщо flush вимкнено, READY `B1` ігнорується і прапорець не ставиться.
+- **US3**: S3 — перший `B2` іде з `T_tar=110`; після `P20` `T_tar` = pot; наступний `B2` стартує одразу.
+- **US4**: S4 + S8 — пар до першого проливу; вихід `B1`/`B2` → `LT1`; `LT0` і `T_tar` після повернення знову 110 °C.
+- **US5**: S5 — `DC1`/`DC0` і hold 10 с без змін; декальцинація сама по собі не ставить `firstEspressoPourDone`.
+
+**Depends on**: Phase 16 code landed (T119–T138); plan/contracts/quickstart refreshed 2026-12-30 warmup. Panel reflash not required for this delta; main `015` reflash required.
+
+### Setup (Phase 17)
+
+- [X] T140 Add `ESPRESSO_WARMUP_TARGET_C = 110.0f` in the Temperatures Tunables of `scripts/015_feedforward_pid.cpp` with FR-001 / SC-025 comment. Constant MUST sit above `TARGET_MAX_C` (**105.0**) and below steam ready; do **not** raise `TARGET_MAX_C`. Update `TARGET_OFF_BAND_C` comment: off-band heater OFF applies **лише після** першого проливу (`specs/001-main-brew-logic/contracts/tunable-constants.md`)
+- [X] T141 Update header / `COLD_FLUSH_PCT` / power-on comments in `scripts/015_feedforward_pid.cpp`: after power-on espresso target is `ESPRESSO_WARMUP_TARGET_C`, not pot A1; later `COLD_FLUSH` still heater OFF; first `COLD_FLUSH` holds 110 °C. Comment-only; do not retune PI Kp/Ki/FF or steam/cutoff numbers
+
+### Foundational (Phase 17)
+
+- [X] T142 Add RAM `bool firstEspressoPourDone = false` next to `espressoTargetC` in `scripts/015_feedforward_pid.cpp`. Data-model constraint: `false` на power-on; `true` після `P20`/`P10` першого проливу з ready. Steam-exit прапорець не ставить. MUST NOT persist to EEPROM; MCU reset / power cycle leaves it `false`. No `malloc`
+- [X] T143 Add helper `espressoHoldTargetC()` in `scripts/015_feedforward_pid.cpp`. Data-model constraint: До `firstEspressoPourDone` = `ESPRESSO_WARMUP_TARGET_C` (110); після — `espressoTargetC`. Return type `float`. Use the named constant; MUST NOT hardcode literal `110` in the helper body
+- [X] T144 Change the `TARGET_ESPRESSO` branch of `refreshActiveTarget()` in `scripts/015_feedforward_pid.cpp` to assign `activeTargetC = espressoHoldTargetC()`, not raw `espressoTargetC`. Leave `DESCALE_*` branches unchanged. Update `setup()` comment: power-on `HE1` / `ESPRESSO_HEAT` target is warmup 110 °C, not pot. Pot sampling still writes `espressoTargetC` (`TARGET_MIN_C`…`TARGET_MAX_C`, **85…105 °C**)
+- [X] T145 Gate `espressoOff` in `updateHeaterControl()` of `scripts/015_feedforward_pid.cpp` so heater OFF near `TARGET_MIN_C + TARGET_OFF_BAND_C` applies **only** when `firstEspressoPourDone` is true. Before the first pour, heating to 110 °C MUST stay enabled even if pot A1 is in 85…86 °C. `FAULT` / invalid Tt / `STEAM_COOL` force-off paths stay unchanged
+
+### User Story 1 — Heat / ready at 110 °C (P1) 🎯 MVP
+
+- [X] T146 [US1] In the `ESPRESSO_HEAT` tick of `scripts/015_feedforward_pid.cpp`, compute `HE0` from `espressoHoldTargetC() - READY_BAND_C`, not from `espressoTargetC` (FR-002, SC-001). Keep one-sided lower bound and `READY_HOLD_MS`; overshoot above 110 °C still valid. Pot reaching its setpoint MUST NOT send `HE0` before the 110 °C criterion. Independent test: `specs/001-main-brew-logic/quickstart.md` S1
+- [X] T147 [US1] Confirm `ESPRESSO_HEAT` in `scripts/015_feedforward_pid.cpp` still ignores `B1`/`B2` (FR-003); `B3` descale-hold arming stays as on current `015`; pump stays `PUMP_OFF_PCT`. OLED FR-034 already prints `activeTargetC` as `T_tar`; after T144 it MUST show 110 during heat/ready until first pour. Update the OLED comment that currently says `activeTargetC == espressoTargetC`. Independent test: S1 OLED + button ignore — desk-check PASS 2026-12-30: no USB serial devices; `onPanelButton` heat ignores `B1`/`B2` (early return unless `'3'`); `B3` → `armDescaleHold()` як на чинній `015`; tick `ESPRESSO_HEAT` тримає `PUMP_OFF_PCT`; OLED `printTargetTemperature` друкує `activeTargetC`; після T144 `refreshActiveTarget` → `espressoHoldTargetC()` тож до першого проливу `T_tar=110`; OLED-коментар оновлено; physical S1 deferred to T163
+
+### User Story 2 — First cold flush heater hold (P1)
+
+- [X] T148 [US2] In `startColdFlush()` / `updateHeaterControl()` of `scripts/015_feedforward_pid.cpp`: if this flush is the first pour (`firstEspressoPourDone == false`), MUST NOT force heater OFF; hold `ESPRESSO_WARMUP_TARGET_C` with the **base** PI profile (FR-004, FR-027, SC-010). If the first pour is already done, keep current forced heater OFF. Data-model: first pour heater = hold 110 °C (base PI); later = forced OFF. Independent test: S2 with `B1_COLD_FLUSH_ENABLED=true` (temporarily, if testing on the stand) — desk-check PASS 2026-12-30: перший flush не гасить ТЕН у `startColdFlush` / `updateHeaterControl`; `activeTargetC` = `espressoHoldTargetC()`; PI лишається `HEATER_KP`/`HEATER_KI`; пізніший flush як і раніше forced OFF; `B1_COLD_FLUSH_ENABLED` лишився `false`; physical S2 deferred to T163
+- [X] T149 [US2] On `stopColdFlush()` in `scripts/015_feedforward_pid.cpp` (timeout or early classified `B1`): if this flush was the first pour, set `firstEspressoPourDone = true` and `refreshActiveTarget()` so target becomes pot (FR-005). If `B1_COLD_FLUSH_ENABLED=false`, READY `B1` stays ignored and MUST NOT set the flag. Early stop SLA stays `ESPRESSO_BUTTON_REACT_MAX_MS`. Independent test: S2 — desk-check PASS 2026-12-30: `stopColdFlush` after first flush sets flag and refreshes target to pot; timeout and early `B1` both call `stopColdFlush`; READY `B1` still gated by `B1_COLD_FLUSH_ENABLED` (false) so ignored `B1` cannot set the flag; `startBrew2`/`stopBrew2` unchanged; early-stop path still immediate classified `B1` (SLA `ESPRESSO_BUTTON_REACT_MAX_MS`); physical S2 deferred to T163
+
+### User Story 3 — First `B2` at 110 °C (P1)
+
+- [X] T150 [US3] Keep first `startBrew2()` from `ESPRESSO_READY` in `scripts/015_feedforward_pid.cpp` at the warmup target via `espressoHoldTargetC()` / `refreshActiveTarget()` (FR-007). Do **not** set `firstEspressoPourDone` on brew start. During PREINFUSE/PAUSE/FLOW the first pour target stays 110 °C; brew-flow PI still only in `FLOW`. Independent test: S3 — desk-check PASS 2026-12-30: `startBrew2` не ставить прапорець і не перемикає ціль на pot; `setTargetMode(TARGET_ESPRESSO)` → `refreshActiveTarget()` → `espressoHoldTargetC()`; tick `BREW_2` так само тримає warmup у PREINFUSE/PAUSE/FLOW; OLED `T_tar` = `activeTargetC`; `stopBrew2` без змін (T151); cool-wait не додано; стендовий ПІ 015 не чіпано (brew PID+FF при помпі > 0 і валідному Tin, PAUSE — базовий ПІ); physical S3 deferred to T163
+- [X] T151 [US3] On `stopBrew2()` in `scripts/015_feedforward_pid.cpp`: if this `BREW_2` was the first pour, set `firstEspressoPourDone = true` and `refreshActiveTarget()` so `T_tar` becomes pot after `P20` (FR-007, SC-025). Next `B2` from ready MUST start immediately even if `Tt` is still ≈110 °C; MUST NOT add a cool-wait state or timer. OLED `BREW_2` `T_tar` during the first pour MUST be 110 (FR-008). Independent test: S3 — desk-check PASS 2026-12-30: `stopBrew2` after first `BREW_2` sets flag and refreshes target to pot; later `P20` leaves flag true; `startBrew2` still does not set the flag so OLED `BREW_2` `T_tar`=`activeTargetC` stays 110 until `P20`; READY `B2` → `startBrew2` with no `Tt` gate; no cool-wait state/timer; FAULT abort `P20` does not go through `stopBrew2` so does not complete first pour; SLA still pump 0 + `P20` immediate (`BUTTON_REACT_MAX_MS`); `011`/`013` not touched; physical S3 deferred to T163
+
+### User Story 4 — Steam before first pour (P2)
+
+- [X] T152 [US4] In `coolOrReady()` and the `STEAM_COOL` tick of `scripts/015_feedforward_pid.cpp`: espresso orient and `LT0` MUST use `espressoHoldTargetC()`, not raw `espressoTargetC` (FR-014, FR-028, SC-011). `LT0` remains `Tt ≤ espressoHoldTargetC + READY_BAND_C` for `READY_HOLD_MS`. Steam-exit MUST NOT set `firstEspressoPourDone`. After `LT0`, if the first pour is not done, `refreshActiveTarget()` MUST restore 110 °C. Independent test: S4 + S8 — desk-check PASS 2026-12-30: no USB serial devices; `coolOrReady()` `setTargetMode(TARGET_ESPRESSO)` → `refreshActiveTarget()` → `espressoHoldTargetC()`; steam-exit does not set `firstEspressoPourDone`; `STEAM_COOL` tick orient via `espressoHoldTargetC()`; `LT0` = `Tt ≤ espressoHoldTargetC() + READY_BAND_C` for `READY_HOLD_MS` (upper band, not raw `espressoTargetC`); after `LT0` `refreshActiveTarget()` restores 110 °C if first pour not done; steam/cutoff tunables untouched; physical S4+S8 deferred to T163
+- [X] T153 [US4] Confirm steam heat/hold/flow in `scripts/015_feedforward_pid.cpp` still uses current `015` Tunables (`STEAM_READY_TARGET_C` / `STEAM_FLOW_TARGET_C`); warmup MUST NOT retune steam or `SAFETY_CUTOFF_C`. `SAFETY_CUTOFF_C` MUST stay strictly above steam flow and above `ESPRESSO_WARMUP_TARGET_C`. Independent test: S4 + S6 (110 °C warmup must not trip cutoff) — desk-check PASS 2026-12-30: no USB serial devices; Phase 17 did not retune steam/cutoff (`STEAM_READY_TARGET_C=120`, `STEAM_FLOW_TARGET_C=145`, `SAFETY_CUTOFF_C=155` match HEAD); `enterSteam` / `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` still `setTargetMode(TARGET_STEAM)` → `STEAM_READY_TARGET_C` or `STEAM_FLOW_TARGET_C` (not warmup); `steamReadyCriterion` still `Tt ≥ STEAM_READY_TARGET_C`; `145 < 155` and `110 < 155` so steam flow and 110 °C warmup cannot trip cutoff; physical S4+S6 deferred to T163
+
+### User Story 5 — Decalc reminder regression (P3)
+
+- [X] T154 [US5] Confirm descale `002` paths in `scripts/015_feedforward_pid.cpp` (`armDescaleHold`, `DESCALE_*`, USB `DC0`/`DC1`) do not set `firstEspressoPourDone` unless a real first pour (`P20` or enabled-flush `P10`) completed. After descale finish, espresso hold target still follows the flag (110 if first pour not done; pot otherwise). Independent test: S5 + user-guide descale finish note — desk-check PASS 2026-12-30: no USB serial devices; `firstEspressoPourDone = true` лише в `stopColdFlush` (`P10`) і `stopBrew2` (`P20`); `armDescaleHold` / `enterDescale*` / `completeDescalePhase2Success` / `cancelDescaleHoldToEspresso` / USB `DC0`/`DC1` / `clearDecalcTimer` прапорець не чіпають; під час `DESCALE_*` `B1`/`B2` ignore, тож імпульси програми не дають `P10`/`P20`; success → `coolOrReady()` (прапорець не ставить) → `STEAM_COOL` `LT0` і `refreshActiveTarget()` беруть `espressoHoldTargetC()` (110 якщо перший пролив не було; pot інакше); hold 10 с і USB `DC0`/`DC1` як на `015`/`002`; user-guide finish: після завершення без power-cycle ціль залежить від уже зробленого першого проливу, після нового увімкнення знову 110; `015` для T154 не змінювався; physical S5 deferred to T163
+
+### Polish (Phase 17)
+
+- [X] T155 [P] Verify `docs/user-guide-015.md` against Phase 17 firmware: power-on `T_tar=110`; pot A1 acts after first pour; first `B2` at 110 °C; steam before first pour returns to 110; descale finish / troubleshooting match. Fix any leftover “heat to pot immediately after power-on” wording — **verified 2026-12-30**: гайд звірено з `015` (power-on `T_tar=110`, pot A1 / `espressoOff` лише після першого проливу, перший `B2` на 110, пар/декальцинація не скидають warmup, USB/power cycle знову 110). Прибрано leftover «гріти до pot одразу після увімкнення»; виправлено descale finish (якщо першого проливу не було — знову 110), 85–86 °C OFF лише після першого проливу, наступний пролив одразу дозволений, `FAULT` від 155 °C (`SAFETY_CUTOFF_C`)
+- [X] T156 [P] Sync `docs/main-brew-logic.md`: power-on / `ESPRESSO_HEAT` target = `ESPRESSO_WARMUP_TARGET_C` (110), not pot A1; `HE0` from 110 until first pour; first `COLD_FLUSH` holds 110 if enabled; steam-exit does not cancel 110. Panel `011` unchanged for this delta — **synced 2026-12-30**: `docs/main-brew-logic.md` звірено з робочою `015` (power-on / `ESPRESSO_HEAT` `T_tar=110`, `HE0` від 110 до першого проливу, pot A1 / `espressoOff` лише після нього, перший `COLD_FLUSH` тримає 110 якщо flush увімкнено, steam-exit / descale finish 110 не скасовують). Панель `011` без змін.
+- [X] T157 [P] Sync `docs/feedforward-pid.md`: `T_tar` is the active espresso target — 110 °C until first pour completes, then pot A1 85–105 °C. FF formula still uses `T_tar` — **synced 2026-12-30**: `docs/feedforward-pid.md` звірено з робочою `015` (`T_tar` = активна ціль еспресо: 110 °C до кінця першого проливу, далі pot A1 85–105 °C; формула FF лишається з `T_tar`; приклад першого проливу 110 °C додано)
+- [X] T158 [P] Update the cold-start 90 ml note in `readme.md`: first pour now runs at 110 °C to shorten group warmup; operator still stops on hot flow, not a fixed millilitre count — **updated 2026-12-30**: нотатку 17.12.2026 оновлено: 90 мл лишається історичним спостереженням (на нього лінкує user-guide); перший пролив тепер іде на 110 °C, щоб скоротити прогрів групи; зупинка — за гарячим потоком, не за фіксованими мілілітрами
+- [X] T159 [P] If `scripts/013_main_brew_logic.cpp` is still assembled: port the same warmup constant, flag, helper, `HE0`/`LT0`, first-flush heater, and first-pour completion. Skip with a note if `013` is unused. Do not retune `013` PI — **skipped 2026-12-30**: `013` unused/historical and not assembled as the working main firmware; working pair is `011`+`015` (plan.md, research.md §13/§15, quickstart, user-guide-015, feedforward-pid, main-brew-logic, FR-038). Flash targets are `011`+`015`; `013` remains an archived 001 base with compile notes, not the machine flash target. `013` file left unchanged; no `ESPRESSO_WARMUP_TARGET_C` / `firstEspressoPourDone` / `espressoHoldTargetC()` / `HE0`/`LT0` / first-flush heater / first-pour completion port and no PI retune
+- [X] T160 [P] Confirm `scripts/012_main_panel_link.cpp` has no espresso temperature target logic; skip with a note unless comments still claim `HE0` is from pot. No panel UART frame change — **skipped 2026-12-30**: `012` is a USB↔UART panel stub with no espresso temperature target logic (tasks.md stand helper «без логіки температури»; header: «Реальної логіки термоблока/помпи немає»). No pot A1 / `espressoTargetC` / `ESPRESSO_WARMUP_TARGET_C` / thermocouple / PID. `HE0` appears only as a known panel-frame the operator can type on USB and forward; auto-reply on `B1`/`B2`/`B3` sends `P11`/`P21`/`HS*`, never computes `HE0`. Comments do **not** claim `HE0` is from pot. `012` file left unchanged; UART frames unchanged (length ≤3 + `\n` as before)
+- [X] T161 [P] Confirm `scripts/011_button_panel_ui.cpp` is untouched for Phase 17. Re-read `specs/001-main-brew-logic/contracts/tunable-constants.md` against `015` Tunables: add/keep `ESPRESSO_WARMUP_TARGET_C` default **110.0**; if stand later changes the number, sync the contract — **confirmed 2026-12-30**: `011` blob `4e88501bc63d83117a8fa462476cb4ec3a2f427e` = `HEAD`; git diff/status порожні; у `011` немає warmup/`ESPRESSO_WARMUP_TARGET_C`/літерала розігріву 110; UART лишився Phase 16 (`B1`/`D1`/`L1` для «1», миттєвий `B2`, без `D2`/`L2`). Контракт Tunables уже містить `ESPRESSO_WARMUP_TARGET_C` **110.0** (FR-001 / SC-025); `015` Tunables: `const float ESPRESSO_WARMUP_TARGET_C = 110.0f` (вище `TARGET_MAX_C` 105.0, нижче пару). Стенд число не змінював — синхронізація не потрібна. `011` не змінювався.
+- [X] T162 [P] Run tunable compliance `rg` on `scripts/015_feedforward_pid.cpp`: business literal `110` only at `ESPRESSO_WARMUP_TARGET_C`; `firstEspressoPourDone` is RAM-only (no EEPROM write); `HE0`/`LT0`/`refreshActiveTarget`/`espressoOff` use `espressoHoldTargetC()`; later `COLD_FLUSH` still forces heater OFF; first flush (when enabled) does not. `011` still emits immediate `B2` and classified `B1` (regression of Phase 16) — **compliance 2026-12-30: PASS**. `rg '\b110\b'` on `015`: warmup літерал лише L65 `ESPRESSO_WARMUP_TARGET_C = 110.0f`; L97 `STEAM_PULSE_ON_MS = 110` — окремий Tunable імпульсу пари (мс), не ціль розігріву. Три FSM-коментарі з «110 °C» (startColdFlush / COLD_FLUSH tick / після LT0) замінено на `ESPRESSO_WARMUP_TARGET_C`. `firstEspressoPourDone` — статичний RAM `bool`; `EEPROM.put` пише лише `DecalcEepromLayout` (magic / uptime / `dcLatched`). `HE0`/`LT0`/`refreshActiveTarget` беруть `espressoHoldTargetC()`. `espressoOff` не кличе хелпер: gated `firstEspressoPourDone` і порівнює pot `espressoTargetC` з `TARGET_MIN_C + TARGET_OFF_BAND_C` лише після першого проливу (допустимо). Пізніший `COLD_FLUSH` (`firstEspressoPourDone`) — forced heater OFF у `startColdFlush` / `updateHeaterControl`; перший flush heater не гасить. `011` blob `4e88501bc63d83117a8fa462476cb4ec3a2f427e` = `HEAD`: «2» → миттєвий `B2` на confirmed press; «1» → класифікований `B1`. T163 не виконувався.
+- [ ] T163 Desk-check then stand-validate `specs/001-main-brew-logic/quickstart.md` G1–G6 and S1–S8 on **paired** `011`+`015` after T140–T162. Pass: SC-001 (initial `HE0` from 110) + SC-002/010 (first flush heater if enabled) + SC-011 (cool to 110 before first pour) + SC-025 + Phase 16 G1–G6 / SC-018…SC-024 regression. Mixed firmware pairs remain out of acceptance for gestures (FR-038); warmup itself is main-only. Supersedes T139. Physical stand still open until dual-Nano S1–S8 pass
+
+**Checkpoint**: Phase 17 firmware+docs done when T140–T162 land; physical acceptance = T163 (and remaining T040 on the same stand)
 
 ---
 
@@ -488,8 +565,20 @@
 - **Phase 9–13**: Done (code/desk-check); T040/T063 physical stand still open
 - **Phase 14 Delta (HE1/HE0 OLED + labels)**: DONE (T089–T096; physical → T040)
 - **Phase 15 Delta (espresso gestures)**: DONE code/docs (T097–T116, T118); T117 superseded by T139
-- **Phase 16 Delta (immediate `B2`; gestures only on «1»)**: CURRENT (T119–T139); physical → T139 + T040 on paired `011`+`015`
-- **Polish (Phase 8)**: T037/T038/T039/T041/T087 desk-check done; T040 physical dual-Nano still open (after T094; after Phase 16 use paired firmwares)
+- **Phase 16 Delta (immediate `B2`; gestures only on «1»)**: DONE code/docs (T119–T138); T139 superseded by T163
+- **Phase 17 Delta (espresso warmup 110 °C until first pour)**: CURRENT (T140–T163); physical → T163 + T040 on paired `011`+`015`
+- **Polish (Phase 8)**: T037/T038/T039/T041/T087 desk-check done; T040 physical dual-Nano still open (after Phase 17 use paired firmwares + S8 / SC-025)
+
+### User Story Dependencies (Phase 17)
+
+- **Setup**: T140 → T141 (same file `015`; comments after the new constant exists)
+- **Foundational**: T142 → T143 → T144 → T145 (same file `015`, sequential; after T140)
+- **US1**: T146 → T147 after T145
+- **US2**: T148 → T149 after T145 (can follow US1; same file)
+- **US3**: T150 → T151 after T145 (flag completion; same file)
+- **US4**: T152 → T153 after T144 (`LT0` needs the helper)
+- **US5**: T154 after T151 (needs first-pour completion path)
+- **Docs/validate**: T155 // T156 // T157 // T158 // T159 // T160 // T161 // T162 after firmware; T163 last
 
 ### User Story Dependencies (Phase 16)
 
@@ -514,6 +603,16 @@
 - **US5**: T110 after T103+T105
 - **Docs/validate**: T111 // T112 // T113 // T114 // T115 // T116 // T118 after firmware; T117 last
 
+### Within Phase 17
+
+1. T140–T141 Tunable + comments on `015`
+2. T142–T145 flag, helper, `refreshActiveTarget`, `espressoOff` gate
+3. T146–T147 US1 `HE0` / OLED / heat ignore
+4. T148–T151 US2/US3 first-pour heater and completion
+5. T152–T154 US4 steam-exit / US5 descale regression
+6. T155–T162 docs + `013`/`012`/`011` check + `rg`
+7. T163 stand
+
 ### Within Phase 16
 
 1. T119–T120 header + tunable comments on `011`
@@ -532,6 +631,12 @@
 5. T111–T116 docs + `012`/`013`
 6. T118 literal sweep → T117 stand (paired flash)
 
+### Parallel Opportunities (Phase 17)
+
+- After T145: US1–US4 implementation is the same file `015` — sequential preferred
+- After firmware: T155 `user-guide` // T156 `main-brew-logic` // T157 `feedforward-pid` // T158 `readme` // T159 `013` // T160 `012` // T161 `011`+contract // T162 `rg`
+- T146–T154 are same-file `015` checks/edits — sequential preferred
+
 ### Parallel Opportunities (Phase 16)
 
 - After T120: work on `011` (T121–T123) // `015` comments/parser (T124–T125) — different files
@@ -545,6 +650,21 @@
 - T106–T110 are same-file `015` checks — sequential preferred
 
 ---
+
+## Parallel Example: Phase 17
+
+```bash
+# After T145 foundational helpers on 015:
+Task: "T146–T147 US1 HE0 from 110 °C in scripts/015_feedforward_pid.cpp"
+# Then remaining 015 story tasks sequentially (T148–T154).
+# After firmware:
+Task: "T155 docs/user-guide-015.md"
+Task: "T156 docs/main-brew-logic.md"
+Task: "T157 docs/feedforward-pid.md"
+Task: "T158 readme.md"
+Task: "T162 rg 110 / EEPROM / hold-target compliance"
+Task: "T163 paired stand G1–G6 + S1–S8"
+```
 
 ## Parallel Example: Phase 16
 
@@ -580,7 +700,7 @@ Task: "T117 paired stand G1–G6 + S1–S7"
 ## Parallel Example: Polish (after Phase 16)
 
 ```bash
-Task: "T040 / T139 physical dual-Nano S1–S7 + G1–G6 / SC-001…SC-024"
+Task: "T040 / T163 physical dual-Nano S1–S8 + G1–G6 / SC-001…SC-025"
 ```
 
 ---
@@ -589,12 +709,19 @@ Task: "T040 / T139 physical dual-Nano S1–S7 + G1–G6 / SC-001…SC-024"
 
 ### Current focus
 
-1. **Phase 16** T119→T139 (миттєвий `B2` на `011`, SLA/`ignore` на `015`, docs, парний стенд)
-2. **Finish physical stand**: T139 + remaining T040 on paired updated firmwares
+1. **Phase 17** T140→T163 (розігрів 110 °C на `015` до першого проливу; панель `011` без змін)
+2. **Finish physical stand**: T163 + remaining T040 on paired updated firmwares, including S8 / SC-025
 3. T063 absorbed into T040 (hold scenarios); G5 covers gesture vs descale regression
-4. Do **not** execute superseded T117 against the 2026-12-30 quickstart
+4. Do **not** execute superseded T117 or T139 against the warmup quickstart
 
-### MVP for Phase 16
+### MVP for Phase 17
+
+1. T140–T145: константа 110, прапорець, `espressoHoldTargetC()`, ціль і `espressoOff`
+2. T146–T147: `HE0` від 110 °C; OLED `T_tar=110`; pot не вимикає нагрів до першого проливу
+3. T150–T151: перший `B2` на 110 °C; після `P20` ціль = pot; наступний пролив одразу
+4. Stop and validate S1 + S3 on flashed `015` before docs polish
+
+### MVP for Phase 16 (historical)
 
 1. T121–T123: «2» шле `B2` одразу; класифікатор лише на «1»
 2. T124–T125: `015` як і раніше варить на `B2`; SLA `B2` = 300 мс
@@ -609,7 +736,13 @@ Task: "T040 / T139 physical dual-Nano S1–S7 + G1–G6 / SC-001…SC-024"
 4. Phase 13 = 2026-11-15 dual steam targets + OLED/pot deltas
 5. Phase 14 = HE1/HE0 telemetry + shared OLED labels
 
-### Parallel Team Strategy (Phase 16)
+### Parallel Team Strategy (Phase 17)
+
+1. Dev A: T140–T154 warmup FSM/heater on `015` (same file, sequential)
+2. After firmware: Dev B can take T155–T161 docs / historical sketches in parallel
+3. Together: T162 `rg` then T163 stand
+
+### Parallel Team Strategy (Phase 16, historical)
 
 1. Dev A: T119–T123 immediate `B2` + classifier «1» in `011`
 2. Dev B: T124–T125 SLA/parser notes in `015`
@@ -620,7 +753,8 @@ Task: "T040 / T139 physical dual-Nano S1–S7 + G1–G6 / SC-001…SC-024"
 ## Notes
 
 - [P] tasks = different files or truly independent sections; same-file [P] means no logical dependency only
-- Phase 16: panel `scripts/011_button_panel_ui.cpp` **is in scope** (immediate `B2`; classifier only on «1»)
+- Phase 17: panel `scripts/011_button_panel_ui.cpp` is **out of scope**; only main `015` changes espresso target
+- Phase 16: panel `scripts/011_button_panel_ui.cpp` **was in scope** (immediate `B2`; classifier only on «1»)
 - `LT1` stays LED3 double-blink; Phase 16 does not change LED GPIO/mux
 - `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` live only at the start of `011` and apply only to «1»; changing them requires reflashing the panel only
 - Actions for `D1`/`L1` are **out of scope** until a later spec; this feature only recognizes and ignores them. `D2`/`L2` MUST NOT be sent
@@ -633,16 +767,19 @@ Task: "T040 / T139 physical dual-Nano S1–S7 + G1–G6 / SC-001…SC-024"
 - **Phase 4 / US2 (T017–T022)**: historical `BREW_1` + preinfusion wording — **superseded** by Phase 12 `COLD_FLUSH` (T065–T068); Phase 4 header/checkpoint stay as baseline archive
 - `P11`/`P10` = cold flush (не еспресо); sole espresso = `B2`/`P21`/`P20`
 - Phase 5 «same brew profile as US2» = historical (shared preinfusion machine); current sole espresso brew = US3/`BREW_2` only
-- Four PI profiles: heat-up > base; brew-flow / steam-flow = **стенд у прошивці**; forced OFF in `COLD_FLUSH`/`STEAM_COOL`; **Phase 13/14/15/16 MUST NOT retune Kp/Ki/FF**
+- Four PI profiles: heat-up > base; brew-flow / steam-flow = **стенд у прошивці**; forced OFF in later `COLD_FLUSH`/`STEAM_COOL`; first `COLD_FLUSH` after power-on holds 110 °C on base PI; **Phase 13/14/15/16/17 MUST NOT retune Kp/Ki/FF**
 - T048 obsolete (Phase 10 T056); T028/T029 cancel-via-B3 superseded by T070
 - Commit after each delta task or logical group
 - **Phase 11 (option C)**: historical table multipliers superseded by stand Tunables; do not revert in Phase 13/14/15/16
 - **T041**: DONE historically; if Tunables drift → re-sync `tunable-constants.md` (gesture tunables belong in the panel section)
-- **T052/T059/T063**: historical; T087 desk-check done; remaining physical validation → **T040** + **T139** (T117 superseded)
+- **T052/T059/T063**: historical; T087 desk-check done; remaining physical validation → **T040** + **T163** (T117 and T139 superseded)
 - **Phase 13**: dual steam `STEAM_READY_TARGET_C=120` / `STEAM_FLOW_TARGET_C=128` on historical `013`; working `015` Tunables are source of truth for current steam/cutoff/flush flags
 - **Phase 14**: FR-034 heat/ready (`Pump_current` + `Pump_target`); shared labels `T_current`/`T_target`/`Heat_power`/`Pump_*` / `Valve open|close`; short aliases if width tight; no `Pump_target` on `BREW_2`
 - **Phase 15** (historical): classified `B1`/`B2`; `D1`/`D2`/`L1`/`L2`; superseded for «2» by Phase 16
 - **Phase 16**: immediate `B2`; classifier/`D1`/`L1` only on «1»; `B2` SLA = `BUTTON_REACT_MAX_MS`; `B1` SLA = `ESPRESSO_BUTTON_REACT_MAX_MS`
+- **Phase 17**: `ESPRESSO_WARMUP_TARGET_C=110` until first pour; RAM `firstEspressoPourDone`; `HE0`/`LT0` from `espressoHoldTargetC()`; pot off-band only after first pour; steam-exit does not cancel 110; panel unchanged
 - Cold flush OLED EN string `Cold flush N s` (ASCII SSD1306); UA only if Cyrillic font added later
-- On working `015`, `B1_COLD_FLUSH_ENABLED` may be `false`; T107 still requires `B1` classification even if flush is disabled
-- Phase 8 **T040** after Phase 14 T094 (include SC-017); after Phase 16 run on paired `011`+`015`
+- On working `015`, `B1_COLD_FLUSH_ENABLED` may be `false`; T107/T149 still require `B1` classification even if flush is disabled; first-flush heater hold applies only when flush actually runs as the first pour
+- Phase 8 **T040** after Phase 14 T094 (include SC-017); after Phase 17 run on paired `011`+`015` with S1–S8 and SC-025
+- Literal `110` in `015` FSM body is forbidden; only `ESPRESSO_WARMUP_TARGET_C`
+- Do **not** raise `TARGET_MAX_C` to 110; pot remains 85…105 after the first pour

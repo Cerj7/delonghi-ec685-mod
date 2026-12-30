@@ -1,5 +1,9 @@
 // Основна Nano EC685 — версія 015 на основі 013_main_brew_logic.cpp.
 // Еспресо: Feed-forward за витратою D5 + PID за металом термоблока D11.
+// Після power-on ціль еспресо = ESPRESSO_WARMUP_TARGET_C, не pot A1,
+// до кінця першого проливу (FR-001 / SC-025). Pot A1 як і раніше
+// мапиться в espressoTargetC (TARGET_MIN_C…TARGET_MAX_C).
+// Перший COLD_FLUSH тримає ESPRESSO_WARMUP_TARGET_C; наступні — ТЕН OFF.
 // Термопара A2: бачок у перші 2 с, далі температура кави для USB-плотера.
 // Порядок запуску, параметри й телеметрія: docs/feedforward-pid.md.
 //
@@ -16,7 +20,8 @@
 //   A2  CS термопари #2 — бачок при старті, далі вихід кави
 //   D12 SO / D13 SCK — спільна шина MAX6675
 //   A0  потенціометр помпи (PUMP_MIN_PCT…PUMP_MAX_PCT)
-//   A1  потенціометр температури термоблоку (TARGET_MIN_C…TARGET_MAX_C)
+//   A1  потенціометр температури (TARGET_MIN_C…TARGET_MAX_C; ціль еспресо
+//       після першого проливу; до того ціль = ESPRESSO_WARMUP_TARGET_C)
 //   A4 / A5 — OLED I2C
 //
 // Бібліотеки (Менеджер бібліотек Arduino IDE):
@@ -55,7 +60,10 @@
 // за годинниковою → TARGET_MAX_C. FR-001.
 const float TARGET_MIN_C = 85.0f;       // Низький край потенціометра еспресо (FR-030)
 const float TARGET_MAX_C = 105.0f;      // Верхній край потенціометра еспресо (FR-030)
-const float TARGET_OFF_BAND_C = 1.0f;   // Біля мінімуму = нагрів OFF (не тримати 20 °C)
+// Ціль еспресо після power-on до кінця першого проливу (FR-001 / SC-025).
+// MUST бути вище TARGET_MAX_C і нижче STEAM_READY_TARGET_C.
+const float ESPRESSO_WARMUP_TARGET_C = 110.0f;
+const float TARGET_OFF_BAND_C = 1.0f;   // Біля мінімуму = нагрів OFF лише після першого проливу
 // Dual steam targets (FR-032): ready/HS0 = 120; flow/handle-open = 132.
 const float STEAM_READY_TARGET_C = 120.0f;  // Нагрів / HS0 / auto-HS1 (ручка закрита)
 const float STEAM_FLOW_TARGET_C = 145.0f;   // Підтримка під час STEAM_FLOW (ручка відкрита)
@@ -108,7 +116,9 @@ const unsigned long BUTTON_REACT_MAX_MS = 300;       // SLA ручки пари 
 const unsigned long TIMING_TOLERANCE_MS = 200;       // Допуск стендових перевірок (SC-002/SC-007)
 
 // --- Powers (%) ---
-const uint8_t COLD_FLUSH_PCT = 100;   // Холодний пролив B1 (FR-004); ТЕН OFF (FR-028)
+// Холодний пролив B1 (FR-004). Перший COLD_FLUSH тримає
+// ESPRESSO_WARMUP_TARGET_C; наступні COLD_FLUSH — ТЕН OFF (FR-028).
+const uint8_t COLD_FLUSH_PCT = 100;
 const uint8_t PREINFUSION_PCT = 80;   // Преінфузія (FR-004, SC-002)
 const uint8_t STEAM_PULSE_PCT = 100;  // Імпульс пари (SC-006)
 const uint8_t PUMP_OFF_PCT = 0;       // Явний «стоп» помпи
@@ -264,6 +274,11 @@ enum TargetMode : uint8_t {
 
 TargetMode targetMode = TARGET_ESPRESSO;
 float espressoTargetC = TARGET_MIN_C;  // з A1 (TARGET_MIN_C…TARGET_MAX_C)
+// Прапорець сеансу живлення (data-model TemperatureSetpoint). RAM only:
+// false на power-on; true після P20/P10 першого проливу з ESPRESSO_READY.
+// Steam-exit (LT1/LT0) прапорець не ставить. MUST NOT persist to EEPROM;
+// MCU reset / power cycle лишає false. Статичний bool, без malloc.
+bool firstEspressoPourDone = false;
 float activeTargetC = TARGET_MIN_C;    // espresso / STEAM_READY_TARGET_C / STEAM_FLOW_TARGET_C
 float targetFraction = 0.0f;    // згладжена позиція ручки A1, 0…1
 
@@ -291,7 +306,8 @@ unsigned long lastOledMs = 0;
 unsigned long lastSerialMs = 0;
 
 // --- FSM (data-model.md / contracts/main-fsm.md) — без COLD_START ---
-// Power-on → ESPRESSO_HEAT (HE1). Handlers filled in user stories.
+// Power-on → ESPRESSO_HEAT (HE1): ціль = ESPRESSO_WARMUP_TARGET_C, не pot A1.
+// Handlers filled in user stories.
 enum MachineState : uint8_t {
   ESPRESSO_HEAT = 0,
   ESPRESSO_READY,
@@ -667,6 +683,12 @@ bool descaleHeaterSetpoint(float *outSetpointC) {
 // ---------------------------------------------------------------------------
 void refreshActiveTarget();  // used by setTargetMode (defined below)
 
+// До firstEspressoPourDone — ESPRESSO_WARMUP_TARGET_C; після — espressoTargetC
+// (data-model TemperatureSetpoint). MUST NOT hardcode warmup literal.
+float espressoHoldTargetC() {
+  return firstEspressoPourDone ? espressoTargetC : ESPRESSO_WARMUP_TARGET_C;
+}
+
 // Параметр — uint8_t, не TargetMode: Arduino IDE генерує прототипи до enum
 // у .ino, інакше «TargetMode was not declared in this scope».
 void setTargetMode(uint8_t mode) {
@@ -690,7 +712,8 @@ void refreshActiveTarget() {
     activeTargetC = (machineState == STEAM_FLOW) ? STEAM_FLOW_TARGET_C
                                                  : STEAM_READY_TARGET_C;
   } else {
-    activeTargetC = espressoTargetC;
+    // TARGET_ESPRESSO: до firstEspressoPourDone — ESPRESSO_WARMUP_TARGET_C, після — pot.
+    activeTargetC = espressoHoldTargetC();
   }
 }
 
@@ -878,9 +901,16 @@ void updateHeaterControl(unsigned long now) {
   brewFeedforwardPct = 0.0f;
 
   // Перегрів перевіряється на кожному зразку D11 в updateTemperature().
-  const bool espressoOff = machineState != DESCALE_PHASE1 && targetMode == TARGET_ESPRESSO &&
+  // espressoOff: pot біля TARGET_MIN_C вимикає ТЕН лише після firstEspressoPourDone.
+  // До першого проливу нагрів до ESPRESSO_WARMUP_TARGET_C лишається, навіть якщо pot 85…86 °C.
+  const bool espressoOff = firstEspressoPourDone && machineState != DESCALE_PHASE1 &&
+                          targetMode == TARGET_ESPRESSO &&
                           espressoTargetC <= TARGET_MIN_C + TARGET_OFF_BAND_C;
-  if (!tempValid || espressoOff || machineState == FAULT || machineState == COLD_FLUSH ||
+  // COLD_FLUSH: forced OFF лише після firstEspressoPourDone (FR-004 / FR-027 / SC-010).
+  // Перший пролив пропускає force-off і нижче йде базовим ПІ до ESPRESSO_WARMUP_TARGET_C.
+  const bool coldFlushHeaterOff =
+      machineState == COLD_FLUSH && firstEspressoPourDone;
+  if (!tempValid || espressoOff || machineState == FAULT || coldFlushHeaterOff ||
       machineState == STEAM_COOL || descaleHeaterForceOff()) {
     brewIntegral = 0.0f;
     heaterIntegral = 0.0f;
@@ -903,6 +933,7 @@ void updateHeaterControl(unsigned long now) {
   }
 
   // Без валідного Tin при старті еспресо залишається на базовому ПІ за D11.
+  // Перший COLD_FLUSH теж базовий HEATER_KP / HEATER_KI, FF=0 (не heat-up / не flow).
   float kp = HEATER_KP;
   float ki = HEATER_KI;
   float ffPct = 0.0f;
@@ -1041,7 +1072,11 @@ void showEspressoMetricsOled(bool showPumpTarget) {
   // Row 1 — T_current (tempBlockC); short T_now fits 128 px with decimals.
   printBlockTemperature();
 
-  // Row 2 — T_target + Heat_power on one line (activeTargetC == espressoTargetC).
+  // Row 2 — T_target + Heat_power on one line. T_tar prints activeTargetC
+  // (FR-008 / FR-034): до firstEspressoPourDone це espressoHoldTargetC() =
+  // ESPRESSO_WARMUP_TARGET_C у heat/ready і під час першого BREW_2
+  // (PREINFUSE/PAUSE/FLOW), не espressoTargetC; після першого проливу — pot.
+  // Поворот A1 до першого проливу T_tar не змінює.
   // Heat at x=72 — same column as P_tar; gap stays wide for 2–3 digit T_tar.
   printTargetTemperature(12);
   printHeaterPercent(72, heaterPercent);
@@ -1293,12 +1328,13 @@ void sendToPanel(const char *code) {
   Serial.println(code);
 }
 
-// Steam exit (session 4 / FR-014/028 / T072 / T129): ONLY from classified B1
-// or immediate B2 in HS1/HS0/STEAM_FLOW (steam-hold SS0). B2 steam-exit SLA
+// Steam exit (session 4 / FR-014/028 / T072 / T129 / T152): ONLY from classified
+// B1 or immediate B2 in HS1/HS0/STEAM_FLOW (steam-hold SS0). B2 steam-exit SLA
 // ≤ BUTTON_REACT_MAX_MS (no 600 ms / 2 s wait on main). MUST NOT call from
 // D1/L1, handle-close SS0, idle, B3, or Tt drop in STEAM_FLOW. Body: stop
-// pulses → espresso target → LT1/STEAM_COOL with heater OFF. Pulse/ready
-// loop in STEAM_COOL = T073. contracts/main-fsm.md — coolOrReady()
+// pulses → espressoHoldTargetC() orient → LT1/STEAM_COOL with heater OFF.
+// Steam-exit MUST NOT set firstEspressoPourDone. Pulse/ready loop in
+// STEAM_COOL = T073/T152. contracts/main-fsm.md — coolOrReady()
 void coolOrReady() {
   // FR-018: FAULT latched until power cycle — never auto-recover via coolOrReady
   if (machineState == FAULT) {
@@ -1310,7 +1346,9 @@ void coolOrReady() {
   steamPulsePhase = STEAM_PULSE_PHASE_ON;
   steamPulsePhaseStartMs = millis();
 
-  // 2. Espresso pot orient; steam ready/flow (120/132) hold ends.
+  // 2. Espresso orient: TARGET_ESPRESSO → refreshActiveTarget() →
+  // espressoHoldTargetC() (ESPRESSO_WARMUP_TARGET_C until first pour, else pot).
+  // Steam ready/flow hold ends. MUST NOT set firstEspressoPourDone (FR-014).
   setTargetMode(TARGET_ESPRESSO);
 
   // 3. Heater OFF + LT1 / STEAM_COOL (FR-028). Contract MAY short-cut to LT0
@@ -1327,8 +1365,10 @@ void coolOrReady() {
   resetReadyHold();
 }
 
-// FR-004 / T066 / T068: B1 @ ESPRESSO_READY → P11, COLD_FLUSH, counter reset,
-// pump COLD_FLUSH_PCT; ТЕН forced OFF (без ПІ-підтримки уставки).
+// FR-004 / T066 / T068 / T148: B1 @ ESPRESSO_READY → P11, COLD_FLUSH, counter reset,
+// pump COLD_FLUSH_PCT. Перший пролив (firstEspressoPourDone == false): ТЕН НЕ
+// примусово OFF — тримає ESPRESSO_WARMUP_TARGET_C базовим ПІ. Після першого
+// проливу — ТЕН forced OFF (без ПІ-підтримки уставки).
 // MUST NOT start from BREW_2 / STEAM_HEAT / STEAM_READY (HS0/SS0) / STEAM_FLOW /
 // STEAM_COOL — those block flush (FR-004/FR-022); HS0/SS0 B1 = steam-exit (T070).
 void startColdFlush() {
@@ -1341,21 +1381,38 @@ void startColdFlush() {
   resetFlowPulses();
   brewPhaseStartMs = millis();  // stamp flush start (timeout → COLD_FLUSH_MS)
   setPumpPercent(COLD_FLUSH_PCT);
-  heaterPercent = 0;
-  heaterIntegral = 0.0f;
-  digitalWrite(HEATER_PIN, LOW);
-  heaterGateOn = false;
+  // Пізніші flush: одразу гасимо ТЕН до наступного updateHeaterControl.
+  // Перший пролив: лишаємо поточний вихід ПІ / інтеграл (hold ESPRESSO_WARMUP_TARGET_C).
+  if (firstEspressoPourDone) {
+    heaterPercent = 0;
+    heaterIntegral = 0.0f;
+    digitalWrite(HEATER_PIN, LOW);
+    heaterGateOn = false;
+  }
 }
 
-// FR-005 / SC-003 / T067: repeat B1 @ COLD_FLUSH → early stop
-// (PUMP_OFF_PCT, P10, ESPRESSO_READY; бюджет реакції ≤ ESPRESSO_BUTTON_REACT_MAX_MS).
+// FR-005 / SC-003 / T067 / T149: timeout or repeat classified B1 @ COLD_FLUSH
+// → PUMP_OFF_PCT, P10, ESPRESSO_READY (бюджет реакції ≤ ESPRESSO_BUTTON_REACT_MAX_MS).
+// Якщо цей flush був першим проливом — firstEspressoPourDone = true і
+// refreshActiveTarget(), щоб ціль стала pot (FR-005). Прапорець MUST NOT
+// ставитись на ігнорований READY B1, коли B1_COLD_FLUSH_ENABLED=false.
 void stopColdFlush() {
+  const bool wasFirstPour = !firstEspressoPourDone;
   setPumpPercent(PUMP_OFF_PCT);
   sendToPanel("P10");
   machineState = ESPRESSO_READY;
+  if (wasFirstPour) {
+    firstEspressoPourDone = true;
+    refreshActiveTarget();
+  }
 }
 
-// FR-006 / T023: B2 @ ESPRESSO_READY → P21, BREW_2, counter reset, same PREINFUSE.
+// FR-006 / FR-007 / T023 / T150: B2 @ ESPRESSO_READY → P21, BREW_2, counter reset,
+// PREINFUSE. Перший пролив тримає warmup через espressoHoldTargetC() /
+// refreshActiveTarget() (TARGET_ESPRESSO). MUST NOT ставити firstEspressoPourDone
+// на старті — прапорець лише після P20 (T151). MUST NOT перемикати ціль на pot
+// і MUST NOT додавати cool-wait. Під час PREINFUSE/PAUSE/FLOW першого проливу
+// activeTargetC = ESPRESSO_WARMUP_TARGET_C; стендовий ПІ 015 не чіпати.
 void startBrew2() {
   sendToPanel("P21");
   machineState = BREW_2;
@@ -1363,14 +1420,28 @@ void startBrew2() {
   brewPhase = BREW_PHASE_PREINFUSE;
   brewPhaseStartMs = millis();
   setPumpPercent(PREINFUSION_PCT);
+  // T150: firstEspressoPourDone лишається як є (false до кінця першого проливу).
+  // TARGET_ESPRESSO → refreshActiveTarget() → espressoHoldTargetC().
+  setTargetMode(TARGET_ESPRESSO);
 }
 
-// FR-007 / SC-003 / T024 / T128: repeat B2 @ BREW_2 → pump off, P20, ESPRESSO_READY
-// (цільовий бюджет реакції: BUTTON_REACT_MAX_MS).
+// FR-007 / SC-003 / T024 / T128 / T151: repeat B2 @ BREW_2 → pump off, P20,
+// ESPRESSO_READY (цільовий бюджет реакції: BUTTON_REACT_MAX_MS).
+// Якщо цей BREW_2 був першим проливом — firstEspressoPourDone = true і
+// refreshActiveTarget(), щоб T_tar стала pot після P20 (FR-007 / SC-025).
+// Наступний B2 з ESPRESSO_READY MUST стартувати одразу, навіть якщо Tt ще
+// ≈ ESPRESSO_WARMUP_TARGET_C; MUST NOT додавати cool-wait стан або таймер.
+// OLED BREW_2 T_tar під час першого проливу лишається warmup (FR-008), бо
+// прапорець ставиться лише тут, не в startBrew2().
 void stopBrew2() {
+  const bool wasFirstPour = !firstEspressoPourDone;
   setPumpPercent(PUMP_OFF_PCT);
   sendToPanel("P20");
   machineState = ESPRESSO_READY;
+  if (wasFirstPour) {
+    firstEspressoPourDone = true;
+    refreshActiveTarget();
+  }
 }
 
 // FR-009 / FR-025 / T044 / T050: enter / return to steam (ESPRESSO_READY or STEAM_COOL via B3).
@@ -1615,6 +1686,8 @@ void onPanelButton(char code) {
 
   switch (machineState) {
     case ESPRESSO_READY:
+      // T149: B1_COLD_FLUSH_ENABLED=false → READY B1 ignore; firstEspressoPourDone
+      // MUST NOT be set without a real COLD_FLUSH that reached P10.
       if (code == '1' && B1_COLD_FLUSH_ENABLED) {
         startColdFlush();
       } else if (code == '2') {
@@ -1818,9 +1891,11 @@ void updateMachineState(unsigned long now) {
     case ESPRESSO_HEAT:
       // FR-019: heat idle — помпа завжди PUMP_OFF_PCT, pot A0 ігнорується
       setPumpPercent(PUMP_OFF_PCT);
-      // FR-002 / SC-001: Tt ≥ target − READY_BAND_C for READY_HOLD_MS → HE0
-      // (no upper bound; overshoot OK)
-      if (readyAfterHold(now, tempBlockC >= espressoTargetC - READY_BAND_C)) {
+      // FR-002 / SC-001: Tt ≥ espressoHoldTargetC() − READY_BAND_C for
+      // READY_HOLD_MS → HE0. До першого проливу ціль = warmup, не pot A1;
+      // досягнення уставки pot само по собі HE0 не дає. Нижня межа одностороння;
+      // верхньої немає; overshoot над ціллю валідний.
+      if (readyAfterHold(now, tempBlockC >= espressoHoldTargetC() - READY_BAND_C)) {
         sendToPanel("HE0");
         machineState = ESPRESSO_READY;
         resetReadyHold();
@@ -1831,8 +1906,12 @@ void updateMachineState(unsigned long now) {
       setPumpPercent(PUMP_OFF_PCT);
       break;
     case COLD_FLUSH:
-      // FR-004 / SC-002 / T066: COLD_FLUSH_PCT for COLD_FLUSH_MS; ТЕН OFF у
-      // updateHeaterControl. Timeout → P10 / ESPRESSO_READY (early B1 = T067).
+      // FR-004 / SC-002 / T066 / T148: COLD_FLUSH_PCT for COLD_FLUSH_MS.
+      // TARGET_ESPRESSO → activeTargetC = espressoHoldTargetC() (ESPRESSO_WARMUP_TARGET_C до
+      // першого проливу). ТЕН: перший пролив — base PI у updateHeaterControl;
+      // після firstEspressoPourDone — forced OFF. Timeout → stopColdFlush()
+      // (P10 / ESPRESSO_READY; early B1 = T067). Прапорець firstEspressoPourDone
+      // ставить stopColdFlush() (T149), не цей tick.
       setTargetMode(TARGET_ESPRESSO);
       setPumpPercent(COLD_FLUSH_PCT);
       if (now - brewPhaseStartMs >= COLD_FLUSH_MS) {
@@ -1840,7 +1919,11 @@ void updateMachineState(unsigned long now) {
       }
       break;
     case BREW_2:
-      // FR-006 / T023: PREINFUSE → PAUSE → FLOW @ pot
+      // FR-006 / FR-007 / T023 / T150: PREINFUSE → PAUSE → FLOW @ pot.
+      // TARGET_ESPRESSO → activeTargetC = espressoHoldTargetC() (warmup до
+      // firstEspressoPourDone, далі pot). Старт проливу прапорець не ставить.
+      // ПІ 015: brew PID+FF коли помпа > 0 і Tin валідний (PREINFUSE/FLOW);
+      // PAUSE (помпа 0) — базовий HEATER_KP / HEATER_KI. Warmup профіль не змінює.
       setTargetMode(TARGET_ESPRESSO);
       updateBrewPhases(now);
       break;
@@ -1929,22 +2012,29 @@ void updateMachineState(unsigned long now) {
       }
       break;
     case STEAM_COOL:
-      // FR-028 / SC-011 / T073: ТЕН FORCED OFF; target = espresso pot;
+      // FR-028 / SC-011 / T073 / T152: ТЕН FORCED OFF; orient =
+      // espressoHoldTargetC() (warmup until first pour, else pot);
       // handle open → STEAM_PULSE_* @ STEAM_PULSE_PCT; closed → pump 0;
       // ready → pump 0 even if handle open → LT0 → ESPRESSO_READY.
+      // Steam-exit MUST NOT set firstEspressoPourDone.
       // B3→enterSteam / B1·B2 block — onPanelButton (T050/T068).
-      setTargetMode(TARGET_ESPRESSO);
+      setTargetMode(TARGET_ESPRESSO);  // → espressoHoldTargetC()
       heaterPercent = 0;
       heaterIntegral = 0.0f;
       digitalWrite(HEATER_PIN, LOW);
       heaterGateOn = false;
 
       // Ready first: stop pulse even if handle still open (FR-028, SC-011).
-      // Cool criterion (upper band) — not HE0 one-sided lower.
-      if (readyAfterHold(now, tempBlockC <= espressoTargetC + READY_BAND_C)) {
+      // LT0: Tt ≤ espressoHoldTargetC() + READY_BAND_C for READY_HOLD_MS
+      // (upper band only — not HE0 one-sided lower). До першого проливу
+      // орієнтир = ESPRESSO_WARMUP_TARGET_C, не сирий espressoTargetC.
+      if (readyAfterHold(now, tempBlockC <= espressoHoldTargetC() + READY_BAND_C)) {
         setPumpPercent(PUMP_OFF_PCT);
         sendToPanel("LT0");
         machineState = ESPRESSO_READY;
+        // Після LT0 знову тримати hold-ціль: ESPRESSO_WARMUP_TARGET_C, якщо перший пролив
+        // ще не було; інакше pot (FR-028 / SC-025).
+        refreshActiveTarget();
         resetReadyHold();
         break;
       }
@@ -2437,7 +2527,9 @@ void setup() {
   heaterPercent = 0;
   resetReadyHold();
 
-  // Power-on → ESPRESSO_HEAT (немає COLD_START): activeTargetC уже з espresso pot (setTargetMode вище)
+  // Power-on HE1 / ESPRESSO_HEAT (немає COLD_START): ціль = ESPRESSO_WARMUP_TARGET_C
+  // (warmup), не pot. Pot sampling як і раніше пише espressoTargetC
+  // (TARGET_MIN_C…TARGET_MAX_C, 85…105 °C). setTargetMode вище; FR-001 / SC-025.
   updateTemperature(now);
   if (machineState == FAULT) return;
   sendToPanel(dcLatched ? "DC1" : "DCX");

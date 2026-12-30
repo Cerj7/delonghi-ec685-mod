@@ -8,13 +8,17 @@
 
 Оновлено після clarify 2026-12-30: `B2` — confirmed press «2» одразу; зупинка `BREW_2` через `B2` ≤ `BUTTON_REACT_MAX_MS` (300 мс); зупинка `COLD_FLUSH` через `B1` ≤ `ESPRESSO_BUTTON_REACT_MAX_MS`.
 
+Оновлено після clarify/plan 2026-12-30 (warmup): після power-on ціль еспресо = `ESPRESSO_WARMUP_TARGET_C` (110 °C) до кінця першого проливу.
+
 ## States
 
 ```
 POWER_ON
-   │ HE1, target = espresso pot (TARGET_MIN_C…TARGET_MAX_C)
+   │ HE1, firstEspressoPourDone=false
+   │ target = ESPRESSO_WARMUP_TARGET_C (110), not pot
    ▼
-ESPRESSO_HEAT ──ready(Tt ≥ target−READY_BAND_C, READY_HOLD_MS; no upper)──► ESPRESSO_READY (HE0)
+ESPRESSO_HEAT ──ready(Tt ≥ 110−READY_BAND_C, READY_HOLD_MS; no upper)──► ESPRESSO_READY (HE0)
+   // pot A1 is read but does not set espresso target / HE0 / espressoOff until first pour completes
    ▲                                                      │
    │ heater PI: heat-up                                   ├─ B1 → COLD_FLUSH (P11)
    │ OLED FR-034 @ BREW_DISPLAY_INTERVAL_MS               ├─ B2 → BREW_2 (P21)
@@ -25,12 +29,15 @@ ESPRESSO_HEAT ──ready(Tt ≥ target−READY_BAND_C, READY_HOLD_MS; no upper)
 ESPRESSO_READY
    OLED: same FR-034 as ESPRESSO_HEAT (incl. after P10 / P20 / LT0)
    // Pump_current typically 0; Pump_target = pot A0
+   // T_target = 110 until first pour completes, then pot
+   // after first pour, next B1/B2 allowed immediately even if Tt still above pot
 
 COLD_FLUSH
    pump: COLD_FLUSH_PCT for COLD_FLUSH_MS (or until B1)
-   heater: FORCED OFF
+   heater: if first pour after power-on → hold 110 °C (base PI); else FORCED OFF
    OLED: "Cold flush N s"  // N = ceil(remainingMs/1000); FR-033
    stop: timeout or B1 → P10 → ESPRESSO_READY
+        if this flush was the first pour → firstEspressoPourDone=true, target = pot
    ignore: B2, B3
    // MUST NOT start if already in BREW_2 / HS1 / SS1 / STEAM_COOL
    // (HS0/SS0: B1 is steam-exit → coolOrReady, not flush)
@@ -38,9 +45,11 @@ COLD_FLUSH
 BREW_2
    phases: PREINFUSE → PAUSE → FLOW
    heater PI: PREINFUSE/PAUSE → base; FLOW → brew-flow (+ FF)
+   target: 110 °C if this is the first pour; else pot
    pump FLOW: pot A0 mapped to PUMP_MIN_PCT…PUMP_MAX_PCT
    OLED: T_current / T_target / Heat_power / Pump_current   // FR-008; no Pump_target
    stop: B2 → P20 → ESPRESSO_READY
+        if this brew was the first pour → firstEspressoPourDone=true, target = pot
    ignore: B1, B3
 
 STEAM_HEAT (HS1)
@@ -73,7 +82,7 @@ STEAM_FLOW
    OLED: T_current / Heat_power / Valve open|close
 
 STEAM_COOL (LT1)
-   target orient = espresso pot (for ready criterion)
+   target orient = 110 °C if first pour not done; else espresso pot
    heater: FORCED OFF
    handle open → pulse pump (same STEAM_PULSE_*)
    handle closed → pump 0
@@ -101,7 +110,7 @@ FAULT
 Вихід з пару через **`B1` або `B2`** у `HS1` / `HS0` / `STEAM_FLOW`:
 
 1. Зупинити парову імпульсну помпу (якщо активна)
-2. `activeTargetC = espressoTargetC` (підтримка парових цілей 120/128 припиняється)
+2. `activeTargetC = espressoHoldTargetC()` (110 °C, якщо перший пролив ще не було; інакше pot). Підтримка парових цілей 120/128 припиняється. Steam-exit **не** ставить `firstEspressoPourDone`.
 3. Надіслати `LT1`, увійти в `STEAM_COOL` з **ТЕН OFF**
 4. Далі логіка `STEAM_COOL` (імпульси від ручки; ready → `LT0`)
 
@@ -109,9 +118,9 @@ FAULT
 
 ## Ready criteria (espresso)
 
-**`HE0`**: `Tt ≥ espressoTargetC − READY_BAND_C` continuously for `READY_HOLD_MS`. Без верхньої межі.
+**`HE0`**: `Tt ≥ espressoHoldTargetC − READY_BAND_C` continuously for `READY_HOLD_MS`. Без верхньої межі. До першого проливу `espressoHoldTargetC` = 110 °C.
 
-**`LT0`**: `Tt ≤ espressoTargetC + READY_BAND_C` continuously for `READY_HOLD_MS`.
+**`LT0`**: `Tt ≤ espressoHoldTargetC + READY_BAND_C` continuously for `READY_HOLD_MS`. До першого проливу орієнтир = 110 °C; після `LT0` знову тримати цю ціль.
 
 ## Steam ready (`HS0`)
 
@@ -131,7 +140,8 @@ Idle-автовихід: **вимкнено** (`STEAM_IDLE_EXIT_MS=0`).
 | Idle / ready / brew PREINFUSE / PAUSE / `STEAM_READY` | base | FF=0 |
 | `BREW_2` phase `FLOW` only | brew-flow + FF | стенд у прошивці |
 | `STEAM_FLOW` | steam-flow + FF | стенд; target 128 |
-| `COLD_FLUSH` / `STEAM_COOL` / `FAULT` | forced OFF | heaterPercent=0 |
+| first `COLD_FLUSH` after power-on | base | hold 110 °C; FF=0 |
+| later `COLD_FLUSH` / `STEAM_COOL` / `FAULT` | forced OFF | heaterPercent=0 |
 
 Цілі без offset. Перемикання ≤ одного `CONTROL_INTERVAL_MS`. `SAFETY_CUTOFF_C` > 128. Критерії `HE0`/`HS0` не послаблюються. **Не відкочувати** стендові Kp/Ki/FF.
 

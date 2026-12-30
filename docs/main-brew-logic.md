@@ -4,9 +4,9 @@
 
 Панель `011` **входить у scope** цієї фічі: класифікація жестів **лише «1»**; «2» шле `B2` **одразу** на confirmed press. `B1` = одиночне **після класифікації**. `D1`/`L1` на `015` ігноруються (USB-лог OK); стан машини, помпа й LED від них не змінюються. Панель **не** шле `D2`/`L2`; якщо кадр усе ж прийде — ignore, **не** як `B2`. `B3`/`R3` і hold «пар» 1 с / 10 с лишаються на основній. Не заливати стару `011` разом із `015`.
 
-Далі в цьому файлі компактна збірка, OLED і історичні PI-таблиці описують `013`. Матриця `B1` (після класифікації) і `B2` (миттєвий press) лишається чинною для увімкнених дій на `015`. Числові дефолти робочої машини — Tunables у `015`.
+Далі в цьому файлі компактна збірка, OLED і історичні PI-таблиці описують `013`. Матриця `B1` (після класифікації) і `B2` (миттєвий press) лишається чинною для увімкнених дій на `015`. Числові дефолти робочої машини — Tunables у `015`. Ціль еспресо на `015` після увімкнення — `ESPRESSO_WARMUP_TARGET_C` (110 °C) до кінця першого проливу; pot A1 діє після нього.
 
-Прошивка основної Arduino Nano: відтворення штатної поведінки DeLonghi EC685 (розігрів → холодний пролив `B1` → еспресо `B2` з преінфузією → пар → охолодження → нагадування декальцинації). База — ПІ/диммер/OLED з [`006_thermoblock_pi_heater.cpp`](../scripts/006_thermoblock_pi_heater.cpp); події кнопок і LED — через UART-панель за [`button-panel-protocol.md`](button-panel-protocol.md). Поточна робоча пара для декальцинації й жестів — оновлені `011` + `015`.
+Прошивка основної Arduino Nano: відтворення штатної поведінки DeLonghi EC685 (розігрів → холодний пролив `B1` → еспресо `B2` з преінфузією → пар → охолодження → нагадування декальцинації). На робочій `015` після увімкнення розігрів іде до **110 °C**, не до уставки pot. База — ПІ/диммер/OLED з [`006_thermoblock_pi_heater.cpp`](../scripts/006_thermoblock_pi_heater.cpp); події кнопок і LED — через UART-панель за [`button-panel-protocol.md`](button-panel-protocol.md). Поточна робоча пара для декальцинації, жестів і розігріву 110 °C — оновлені `011` + `015`.
 
 Специфікація фічі: [`specs/001-main-brew-logic/`](../specs/001-main-brew-logic/) (`spec.md`, `plan.md`, `contracts/`, `quickstart.md`).
 
@@ -20,6 +20,8 @@
 
 **Clarify 2026-12-30 (Phase 16):** робоча пара — оновлені `011`+`015`; `B2` = immediate press; `B1` = одиночне після класифікації; `D1`/`L1` ігнор на `015`; панель **не** шле `D2`/`L2`. Стендові ПІ Phase 13/14 **не** переналаштовуються.
 
+**Clarify/plan 2026-12-30 (Phase 17):** після power-on ціль еспресо на робочій `015` = `ESPRESSO_WARMUP_TARGET_C` (дефолт **110 °C**) до кінця першого проливу, **не** pot A1. Початковий `HE0` рахується від 110 °C. Перший пролив = перший успішний `B2` або, якщо `B1_COLD_FLUSH_ENABLED`, `B1` з готовності; під час нього ціль лишається 110 °C. Перший `COLD_FLUSH` (якщо увімкнено) тримає 110 °C базовим ПІ; наступні — ТЕН OFF. Вихід з пару (`B1`/`B2` → `LT1`) першим проливом **не** є і 110 °C **не** скасовує: до першого проливу `LT0` і `T_tar` після повернення знову орієнтуються на 110 °C. Панель `011` для цієї дельти **без змін**. `TARGET_MAX_C` лишається 105 °C; 110 — фіксована константа прогріву. Стендові ПІ **не** переналаштовуються. Нижче FSM описує робочу `015`. Історична `013` поки гріє до pot A1 і цього прапорця не має (порт — окрема задача T159).
+
 | Пункт | Реалізація |
 | --- | --- |
 | Призначення | FSM режимів на основній платі + лінк до панелі `011` |
@@ -32,7 +34,7 @@
 
 У `013` помпою керує бібліотека `AC_Dimmer` з [архіву в репозиторії](../AC_Dimmer.zip). Після переходу через нуль на D2 бібліотека відраховує фазову затримку через Timer1 і формує на D3 імпульс тривалістю близько 30 мкс.
 
-Для перевірки зупинки відкрийте USB Serial основної плати на 115200. Після готовності (`HE0`) два окремі натискання «2 еспресо» (кадр `B2` **одразу** на confirmed press) мають дати `← panel B2` / `→ panel P21`, а потім `← panel B2` / `→ panel P20`. Два швидкі кліки «2» у будь-якому інтервалі — це два `B2` (старт, потім стоп). Панель **не** шле `D2`/`L2`; якщо такий кадр усе ж прийде — лише USB-лог, пролив не змінюється і кадр **не** трактується як `B2`. Якщо після `P20` прийде зайвий `← panel B1`, помпа має залишитися на `P_now=0%`. На робочій `015` (і в історичній `013`) холодний пролив зараз вимкнено: `B1_COLD_FLUSH_ENABLED = false`. Щоб повернути промив на робочій машині, встановіть `true` у Tunables `015` і перепрошийте основну; панель `011` заливати разом із нею.
+Для перевірки зупинки відкрийте USB Serial основної плати на 115200. Після увімкнення `T_tar` на робочій `015` показує **110**, навіть якщо pot A1 нижче. Готовність (`HE0`) з’являється від **110 °C**, не від уставки pot. Після готовності (`HE0`) два окремі натискання «2 еспресо» (кадр `B2` **одразу** на confirmed press) мають дати `← panel B2` / `→ panel P21`, а потім `← panel B2` / `→ panel P20`. Під час цього першого `BREW_2` `T_tar` лишається **110**; після `P20` `T_tar` стає уставкою pot, і наступний `B2` можна стартувати одразу. Два швидкі кліки «2» у будь-якому інтервалі — це два `B2` (старт, потім стоп). Панель **не** шле `D2`/`L2`; якщо такий кадр усе ж прийде — лише USB-лог, пролив не змінюється і кадр **не** трактується як `B2`. Якщо після `P20` прийде зайвий `← panel B1`, помпа має залишитися на `P_now=0%`. На робочій `015` (і в історичній `013`) холодний пролив зараз вимкнено: `B1_COLD_FLUSH_ENABLED = false`. Щоб повернути промив на робочій машині, встановіть `true` у Tunables `015` і перепрошийте основну; панель `011` заливати разом із нею. Якщо flush увімкнено і цей `B1` є першим проливом, ТЕН під час `COLD_FLUSH` тримає **110 °C**; пізніший flush — ТЕН OFF.
 
 ---
 
@@ -90,17 +92,27 @@ arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328 \
 Стани `MachineState` (без `COLD_START`; `BREW_1` замінено на `COLD_FLUSH`). Повна матриця кнопок і `coolOrReady()` — [`contracts/main-fsm.md`](../specs/001-main-brew-logic/contracts/main-fsm.md).
 
 ```
-POWER_ON → HE1 → ESPRESSO_HEAT  // PI: heat-up; target = pot A1 (85…105 °C)
-                 │ OLED FR-034 @ BREW_DISPLAY_INTERVAL_MS (T_now/T_tar/Heat/P_now+P_tar)
-                 │ ready(Tt ≥ target−READY_BAND_C, READY_HOLD_MS; no upper)
+POWER_ON → HE1 → ESPRESSO_HEAT  // firstEspressoPourDone=false
+                 │ PI: heat-up; target = ESPRESSO_WARMUP_TARGET_C (110), not pot A1
+                 │ pot A1 is read (espressoTargetC 85…105) but does not set target / HE0 / espressoOff
+                 │ OLED FR-034 @ BREW_DISPLAY_INTERVAL_MS (T_now / T_tar=110 / Heat / P_now+P_tar)
+                 │ ready(Tt ≥ 110−READY_BAND_C, READY_HOLD_MS; no upper) → HE0
+                 │ pot reaching its setpoint MUST NOT send HE0 before the 110 °C criterion
                  ▼
             ESPRESSO_READY (HE0)  // PI: base; OLED same FR-034 (incl. after P10/P20/LT0)
-                 ├─ B1 (якщо B1_COLD_FLUSH_ENABLED) → COLD_FLUSH (P11): COLD_FLUSH_MS @ COLD_FLUSH_PCT; ТЕН OFF
+                 │ T_tar = 110 until first pour completes, then pot
+                 │ after first pour, next B1/B2 allowed immediately even if Tt still ≈110
+                 ├─ B1 (якщо B1_COLD_FLUSH_ENABLED) → COLD_FLUSH (P11): COLD_FLUSH_MS @ COLD_FLUSH_PCT
+                 │     first pour after power-on: ТЕН тримає 110 °C базовим ПІ
+                 │     later flush: ТЕН OFF
                  │     OLED: "Cold flush N s" (countdown; FR-033)
                  │     stop: timeout або B1 → P10 → ESPRESSO_READY; ignore B2/B3
+                 │     if this flush was the first pour → firstEspressoPourDone=true, target = pot
                  ├─ B2 → BREW_2 (P21): PREINFUSE → PAUSE → FLOW; stop B2 → P20
+                 │     target: 110 if this is the first pour; else pot
+                 │     if this brew was the first pour → firstEspressoPourDone=true, target = pot after P20
                  │     pump FLOW: pot A0 → PUMP_MIN_PCT…PUMP_MAX_PCT (50…100)
-                 │     OLED: T_now / T_tar / Heat / P_now (FR-008; no P_tar)
+                 │     OLED: T_now / T_tar / Heat / P_now (FR-008; no P_tar; first pour T_tar=110)
                  │     PI: PREINFUSE/PAUSE = base; FLOW = brew-flow (~5× + FF)
                  └─ B3 → enterSteam()  // Tt ≥ STEAM_READY_TARGET_C (120) → HS0, інакше HS1
                             ├─ STEAM_HEAT: target 120; Tt ≥ 120 → HS0 (без hold / без ± band)
@@ -117,7 +129,9 @@ POWER_ON → HE1 → ESPRESSO_HEAT  // PI: heat-up; target = pot A1 (85…105 °
                             │     B1/B2 → coolOrReady(); B3 → ignore
                             │     PI = steam-flow (~3× + FF); OLED: T_now / Heat / V open|V close
                             └─ STEAM_COOL (LT1): ТЕН OFF; handle open → STEAM_PULSE_*
-                                  cool-ready(Tt ≤ espressoTarget+READY_BAND_C, hold) → pump 0 → LT0
+                                  orient = espressoHoldTargetC()  // 110 if first pour not done; else pot
+                                  cool-ready(Tt ≤ espressoHoldTargetC()+READY_BAND_C, hold) → pump 0 → LT0
+                                  steam-exit MUST NOT set firstEspressoPourDone; after LT0 T_tar again 110 if needed
                                   B3 → enterSteam(); B1/B2 → ignore
                                   OLED: T_now / Heat(=0) / V open|V close (FR-029)
 
@@ -126,22 +140,27 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 
 Ключові правила:
 
-- При `B1_COLD_FLUSH_ENABLED=true` класифікований `B1` з `ESPRESSO_READY` запускає **холодний пролив** (`COLD_FLUSH`); єдине еспресо — миттєвий `B2` / `BREW_2`. `D1`/`L1` flush не стартують і не зупиняють. Flush не стартує з `BREW_2` / `STEAM_HEAT` / `STEAM_FLOW` / `STEAM_COOL`; у `HS0`/`SS*` класифікований `B1` або миттєвий `B2` = steam-exit.
+- **Розігрів 110 °C (Phase 17 / FR-001 / SC-025):** після power-on на робочій `015` ціль еспресо = `ESPRESSO_WARMUP_TARGET_C` (дефолт **110 °C**), не pot A1. RAM-прапорець `firstEspressoPourDone` стартує `false` і в EEPROM **не** пишеться. Power cycle / USB-reset знову дає 110 °C. Історична `013` гріла до pot одразу.
+- **`HE0` до першого проливу (FR-002 / SC-001):** `Tt ≥ espressoHoldTargetC() − READY_BAND_C` протягом `READY_HOLD_MS` (без верхньої межі). До першого проливу `espressoHoldTargetC()` = 110 °C. Досягнення уставки pot само по собі `HE0` **не** дає. OLED `T_tar` до кінця першого проливу = 110.
+- Перший пролив = перший успішний `B2` або, якщо `B1_COLD_FLUSH_ENABLED`, `B1` з `ESPRESSO_READY`. Старт проливу прапорець **не** ставить; завершення (`P20` / `P10`) ставить `firstEspressoPourDone = true` і перемикає ціль на pot. Наступний пролив з ready дозволений **одразу**, навіть якщо `Tt` ще ≈110 °C; окремого cool-wait немає. На робочій `015` flush зараз вимкнено, тож практичний перший пролив — `B2`.
+- `espressoOff` (pot біля `TARGET_MIN_C` → ТЕН OFF у 85…86 °C) діє **лише після** першого проливу. До того нагрів до 110 °C лишається, навіть якщо pot у 85…86 °C.
+- При `B1_COLD_FLUSH_ENABLED=true` класифікований `B1` з `ESPRESSO_READY` запускає **холодний пролив** (`COLD_FLUSH`); єдине еспресо — миттєвий `B2` / `BREW_2`. `D1`/`L1` flush не стартують і не зупиняють. Flush не стартує з `BREW_2` / `STEAM_HEAT` / `STEAM_FLOW` / `STEAM_COOL`; у `HS0`/`SS*` класифікований `B1` або миттєвий `B2` = steam-exit. Якщо цей flush є першим проливом — ТЕН тримає 110 °C базовим ПІ; інакше ТЕН OFF (FR-004 / SC-010).
 - Під час `COLD_FLUSH` чужі кнопки (`B2`/`B3`) ігнор; під час `BREW_2` — `B1`/`B3`. `D1`/`L1` матрицю не змінюють; `D2`/`L2` панель не шле (якщо прийдуть — ігнор, не як `B2`).
-- Вихід з пару **лише** класифікований `B1` або миттєвий `B2` у `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` → `coolOrReady()` → `LT1`. `D1`/`L1` пару не вимикають. `B3` у цих станах **ігнор** (не cancel, не `SS1`). У `STEAM_COOL` `B3` = `enterSteam()`; `B1`/`B2` ігнор.
+- Вихід з пару **лише** класифікований `B1` або миттєвий `B2` у `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` → `coolOrReady()` → `LT1`. `D1`/`L1` пару не вимикають. `B3` у цих станах **ігнор** (не cancel, не `SS1`). У `STEAM_COOL` `B3` = `enterSteam()`; `B1`/`B2` ігнор. Steam-exit **не** ставить `firstEspressoPourDone` і **не** скасовує 110 °C: до першого проливу `LT0` і `T_tar` після повернення знову орієнтуються на 110 °C (FR-014 / FR-028 / SC-011).
 - Idle-автовихід вимкнено: `STEAM_IDLE_EXIT_MS=0` — закрита ручка без кнопок **не** дає `LT1`.
-- **Dual steam targets (FR-032):** `STEAM_READY_TARGET_C=120` для `STEAM_HEAT` / `STEAM_READY` / `HS0` / auto-`HS1`; `STEAM_FLOW_TARGET_C=128` увесь час відкритої ручки / `STEAM_FLOW`. Legacy `STEAM_TARGET_C` = alias ready (120); **не** ціль у flow. `SAFETY_CUTOFF_C` MUST бути строго вище 128.
-- Потенціометри: A1 → `TARGET_MIN_C`…`TARGET_MAX_C` (**85…105 °C**); A0 → `PUMP_MIN_PCT`…`PUMP_MAX_PCT` (**50…100 %**) live у `BREW_2` FLOW.
+- **Dual steam targets (FR-032):** `STEAM_READY_TARGET_C=120` для `STEAM_HEAT` / `STEAM_READY` / `HS0` / auto-`HS1`; `STEAM_FLOW_TARGET_C=128` увесь час відкритої ручки / `STEAM_FLOW`. Legacy `STEAM_TARGET_C` = alias ready (120); **не** ціль у flow. `SAFETY_CUTOFF_C` MUST бути строго вище 128. Phase 17 парові цілі й cutoff **не** переналаштовує; 110 °C нижче пару і нижче cutoff.
+- Потенціометри: A1 → `TARGET_MIN_C`…`TARGET_MAX_C` (**85…105 °C**); A0 → `PUMP_MIN_PCT`…`PUMP_MAX_PCT` (**50…100 %**) live у `BREW_2` FLOW. До кінця першого проливу pot A1 пишеться в `espressoTargetC`, але **не** керує ціллю еспресо, `HE0` і OLED `T_tar`. `TARGET_MAX_C` лишається 105; 110 не розширює діапазон регулятора.
 - Помпа: flush `COLD_FLUSH_PCT`; преінфузія `PREINFUSION_PCT`; FLOW — живий потенціометр `A0` (50…100); пар / cool з відкритою ручкою — імпульси `STEAM_PULSE_*` (навіть якщо Tt < 128 у flow); на espresso-ready у cool — помпа 0 навіть з відкритою ручкою; інакше `PUMP_OFF_PCT`.
-- ПІ-профілі (FR-027 / SC-010/012) — **чотири** tunable набори Kp/Ki + FF під час flow, без target-offset. **Phase 13/14 стендові значення не змінювали** — лишилися як у `013` / після T041:
+- ПІ-профілі (FR-027 / SC-010/012) — **чотири** tunable набори Kp/Ki + FF під час flow, без target-offset. **Phase 13/14/15/16/17 стендові значення не змінювали** — лишилися як у `013` / після T041:
   - **heat-up** (`HEATER_KP_HEAT`/`HEATER_KI_HEAT` = 12.0/0.12, ~2.4× base, FF=0) — `ESPRESSO_HEAT` / `STEAM_HEAT`; короткочасний overshoot ~+3…5 °C OK (`HEAT_UP_OVERSHOOT_OK_C`);
-  - **base** (`HEATER_KP`/`HEATER_KI` = 5.0/0.05, FF=0) — idle / ready / brew `PREINFUSE`/`PAUSE` / `STEAM_READY`;
+  - **base** (`HEATER_KP`/`HEATER_KI` = 5.0/0.05, FF=0) — idle / ready / brew `PREINFUSE`/`PAUSE` / `STEAM_READY` / **перший** `COLD_FLUSH` (hold 110 °C);
   - **brew-flow** (`HEATER_KP_BREW`/`HEATER_KI_BREW` = 25.0/0.25, **~5×** stand + `HEATER_FF_BREW_PCT=25`) — лише `BREW_2` phase `FLOW`;
   - **steam-flow** (`HEATER_KP_STEAM`/`HEATER_KI_STEAM` = 15.0/0.15, **~3×** stand + `HEATER_FF_STEAM_PCT=15`) — увесь `STEAM_FLOW`;
-  - **forced OFF** — `COLD_FLUSH` / `STEAM_COOL` / `FAULT`.
+  - **forced OFF** — **пізніший** `COLD_FLUSH` / `STEAM_COOL` / `FAULT`. Перший `COLD_FLUSH` після power-on forced OFF **не** застосовує.
   - *(Option C стартувало 4×/2.5×+FF; T041 stand-tune → дефолти як вище / `contracts/tunable-constants.md`. Phase 13 = dual targets / pot / OLED fields; Phase 14 = FR-034 + shared labels.)*
-- `coolOrReady()`: лише steam-exit через класифікований `B1` або миттєвий `B2` → зупинка імпульсів → `LT1`/`STEAM_COOL` з ТЕН OFF. `D1`/`L1` цей шлях не запускають. Шлях не йде з `SS0`, з idle, з `B3` і з падіння Tt у `STEAM_FLOW`.
+- `coolOrReady()`: лише steam-exit через класифікований `B1` або миттєвий `B2` → зупинка імпульсів → орієнтир `espressoHoldTargetC()` (110 °C, якщо перший пролив ще не було; інакше pot) → `LT1`/`STEAM_COOL` з ТЕН OFF. `D1`/`L1` цей шлях не запускають. Шлях не йде з `SS0`, з idle, з `B3` і з падіння Tt у `STEAM_FLOW`. Прапорець першого проливу цей шлях **не** ставить.
 - Готовність пару: `Tt ≥ STEAM_READY_TARGET_C` (120; overshoot OK; без `READY_HOLD_MS`, без ±`STEAM_READY_BAND_C`). У `STEAM_FLOW` ціль 128; падіння Tt **не** дає `HS1`/`SS0` і **не** паузить помпу (FR-026); авто-`HS1` лише з `STEAM_READY` при закритій ручці.
+- Панель `011` для Phase 17 **без змін**: кадри UART і матриця `B1`/`B2` ті самі.
 
 ---
 
@@ -153,8 +172,8 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 
 | Стан | Поля (full \| short у коді) | Примітки |
 | --- | --- | --- |
-| `ESPRESSO_HEAT` / `ESPRESSO_READY` | 5 полів / **4 рядки**: `T_current`\|`T_now` → `T_target`\|`T_tar` → `Heat_power`\|`Heat` → (`Pump_current`\|`P_now` + `Pump_target`\|`P_tar`) | FR-034 / SC-017; `showEspressoHeatReadyOled()`; `P_tar` з pot A0; **не** legacy `006` idle |
-| `BREW_2` | 4 поля: `T_current`\|`T_now` / `T_target`\|`T_tar` / `Heat_power`\|`Heat` / `Pump_current`\|`P_now` | FR-008 / SC-004; **без** `Pump_target`; лічильник води на OLED **не** обов’язковий |
+| `ESPRESSO_HEAT` / `ESPRESSO_READY` | 5 полів / **4 рядки**: `T_current`\|`T_now` → `T_target`\|`T_tar` → `Heat_power`\|`Heat` → (`Pump_current`\|`P_now` + `Pump_target`\|`P_tar`) | FR-034 / SC-017; `showEspressoHeatReadyOled()`; `P_tar` з pot A0; `T_tar` = активна ціль (`activeTargetC`): **110** до кінця першого проливу, далі pot; **не** legacy `006` idle |
+| `BREW_2` | 4 поля: `T_current`\|`T_now` / `T_target`\|`T_tar` / `Heat_power`\|`Heat` / `Pump_current`\|`P_now` | FR-008 / SC-004; **без** `Pump_target`; під час першого проливу `T_tar` = 110; лічильник води на OLED **не** обов’язковий |
 | `COLD_FLUSH` | `Cold flush N s` | FR-033 / SC-016; `N = ceil(remainingMs/1000)`; **не** brew/heat layout |
 | `STEAM_HEAT` / `STEAM_READY` / `STEAM_FLOW` / `STEAM_COOL` | `T_current`\|`T_now` / `Heat_power`\|`Heat` / `Valve open`\|`Valve close` (short `V open`\|`V close`) | FR-029 / SC-013; у `STEAM_COOL` `Heat` MUST = 0 |
 | `FAULT` | fault | ТЕН OFF, помпа 0 |
@@ -164,7 +183,7 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 | Full | Short | Де |
 | --- | --- | --- |
 | `T_current` | `T_now` | FR-008, FR-029, FR-034 |
-| `T_target` | `T_tar` | FR-008, FR-034 |
+| `T_target` | `T_tar` | FR-008, FR-034; активна ціль: 110 до кінця першого проливу, далі pot |
 | `Heat_power` | `Heat` | FR-008, FR-029, FR-034 |
 | `Pump_current` | `P_now` | FR-008, FR-034 |
 | `Pump_target` | `P_tar` | **лише FR-034** |
@@ -174,7 +193,7 @@ FAULT ← невалідна Tt / SAFETY_CUTOFF_C  (лише power cycle)
 
 ## Tunables
 
-Для робочої машини джерело чисел — секція Tunables на початку [`scripts/015_feedforward_pid.cpp`](../scripts/015_feedforward_pid.cpp). Таблиці нижче фіксують історичні дефолти `013`. Вікно й поріг жестів `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` живуть **лише** на початку `011` і стосуються **лише «1»**. Історичний каталог `013`: [`scripts/013_main_brew_logic.cpp`](../scripts/013_main_brew_logic.cpp).
+Для робочої машини джерело чисел — секція Tunables на початку [`scripts/015_feedforward_pid.cpp`](../scripts/015_feedforward_pid.cpp). На `015` є `ESPRESSO_WARMUP_TARGET_C` (дефолт **110.0** °C): ціль еспресо після power-on до кінця першого проливу; вище `TARGET_MAX_C` (105) і нижче пару. Таблиці нижче фіксують історичні дефолти `013` і **не** містять цієї константи. Вікно й поріг жестів `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS` живуть **лише** на початку `011` і стосуються **лише «1»**. Історичний каталог `013`: [`scripts/013_main_brew_logic.cpp`](../scripts/013_main_brew_logic.cpp).
 
 Каталог констант і дефолти (таблиці Temperatures / Timing / Powers / PI / Decalc / Link):  
 [`specs/001-main-brew-logic/contracts/tunable-constants.md`](../specs/001-main-brew-logic/contracts/tunable-constants.md).
@@ -215,7 +234,7 @@ t_ms=12500 T_now=94.25 C T_tar=95.0 C water_C=21.50 V close Heat=18% flow_pulses
 | Підпис | Значення |
 | --- | --- |
 | `T_now` | Поточна температура термоблоку, °C |
-| `T_tar` | Задана температура термоблоку для поточного режиму, °C |
+| `T_tar` | Активна ціль термоблоку, °C. На робочій `015` до кінця першого проливу = **110**; після нього в еспресо = уставка pot A1. Приклад вище з `T_tar=95.0` — уже після першого проливу |
 | `water_C` | Температура води в бачку, °C. При обриві термопари виводиться `nan` |
 | `V open` / `V close` | Ручка пари відкрита / закрита |
 | `Heat` | Потужність ТЕНу у відсотках за вікно ШІМ |
@@ -244,12 +263,12 @@ t_ms=12500 T_now=94.25 C T_tar=95.0 C water_C=21.50 V close Heat=18% flow_pulses
 
 Підключення основної плати `015` / історичної `013`:
 
-- ТЕН SSR `D4`, диммер ZC `D2` / GATE `D3`, потенціометри `A0` (помпа **50…100 %**) / `A1` (уставка еспресо **85…105 °C**)
+- ТЕН SSR `D4`, диммер ZC `D2` / GATE `D3`, потенціометри `A0` (помпа **50…100 %**) / `A1` (уставка еспресо **85…105 °C** після першого проливу; до того на `015` ціль = **110 °C** і від A1 не залежить)
 - MAX6675 термоблок `CS=D11`, бачок `CS=A2`, спільні `SO=D12` і `SCK=D13`
 - OLED I2C `A4`/`A5`
 - Флоуметр `D5`, ручка пари `D10`
 
-Порядок заливки пари й сценарії S1–S7 / G1–G6: [`quickstart.md`](../specs/001-main-brew-logic/quickstart.md). Деталі збірки `015`: [`feedforward-pid.md`](feedforward-pid.md).
+Порядок заливки пари й сценарії S1–S8 / G1–G6: [`quickstart.md`](../specs/001-main-brew-logic/quickstart.md). S1 `HE0` — від 110 °C; S8 — пар до першого проливу не скасовує 110. Деталі збірки `015`: [`feedforward-pid.md`](feedforward-pid.md).
 
 > ⚠️ Шлейф панелі **не** підключати до штатного `J8`. GND лише між двома Nano, не зі штатною платою кавоварки.
 
@@ -333,7 +352,7 @@ Any DESCALE_* --[FAULT / invalid TC / cutoff]--> FAULT   // no DC0
 
 | Контекст | ТЕН |
 | --- | --- |
-| Hold-countdown (`DESCALE_HOLD`, до `DESCALE_PREP`) | штатний еспресо-ПІ (`001`) |
+| Hold-countdown (`DESCALE_HOLD`, до `DESCALE_PREP`) | штатний еспресо-ПІ (`001`); на `015` до першого проливу ціль лишається **110 °C**, не pot |
 | **Лише** `DESCALE_PHASE1` | ПІ → `DESCALE_PHASE1_TEMP_C` = **53 °C** (ON і OFF імпульсів; помпа **без** temp-gate) |
 | `DESCALE_PREP` / `DESCALE_REFILL` / `DESCALE_WAIT_RINSE` / `DESCALE_PHASE2` / `DESCALE_REFILL_WATER` | **0 %** (force-off, без ПІ) |
 | Будь-який `DESCALE_*` (крім hold-countdown) | **не** еспресо- / парова уставка |
@@ -360,7 +379,7 @@ No-flow на OFF **не** озброюється (пауза відмочува�
 
 1. Помпа 0 %; сесія скинута.
 2. Спільний clear як USB-сервіс: `sendToPanel("DC0")` + `clearDecalcTimer()` + `dcLatched=false` + `accumulatedOnSeconds=0` + EEPROM save (latency ≪ `DESCALE_DC0_MAX_LATENCY_MS`).
-3. `coolOrReady()` → еспресо heat/ready (**не** парова ціль).
+3. `coolOrReady()` → еспресо heat/ready (**не** парова ціль). Сама декальцинація `firstEspressoPourDone` **не** ставить. Якщо першого проливу ще не було, після `LT0` ціль знову **110 °C**; якщо був — pot. Новий power cycle знову дає 110 °C.
 
 `FAULT` / invalid thermocouple / safety cutoff з будь-якого `DESCALE_*` → ТЕН OFF, помпа 0, `FAULT`, **без** `DC0` / без clear DecalcTimer. USB `DC0`/`DC1` лишаються сервісними шляхами `001`.
 
