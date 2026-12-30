@@ -13,9 +13,9 @@
 //
 // Двобічний UART з основною Nano (контракт — docs/button-panel-protocol.md):
 //   D6 TX → D9 основної,  D5 RX ← D8 основної,  19200 8N1
-//   Панель → основна: класифіковані B1 / B2 (одиночне), D1 / D2 (подвійне),
-//                     L1 / L2 (довге) для «1»/«2»; B3 / R3 без змін
-//                     (press / release «пар»; B1/B2 без release-коду)
+//   Панель → основна: класифіковані B1 (одиночне) / D1 (подвійне) / L1 (довге) для «1»;
+//                     B2 одразу на confirmed press «2» (без D2/L2);
+//                     B3 / R3 без змін (press / release «пар»; B1/B2 без release-коду)
 //   Основна → панель: HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC2 DC0 DCX
 //   Hold 1 с / 10 с «пар» панель не вимірює і не шле H3/D3 — тривалість міряє лише основна.
 //
@@ -54,10 +54,11 @@ const uint16_t BLINK_HALF_MS    = 300;
 const uint16_t DBL_PULSE_MS     = 100;   // довжина одного блиму в парі
 const uint16_t DBL_GAP_MS       = 100;   // пауза між двома блимами
 const uint16_t DBL_PAUSE_MS     = 500;   // пауза перед наступною парою
-// Єдине місце зміни вікна double і порога long (FR-035/039/040/041).
+// Єдине місце зміни вікна double і порога long лише для кнопки «1» (FR-035/039/040/041).
+// Ці константи стосуються лише «1»; кнопка «2» їх не використовує.
 // Контракт: specs/001-main-brew-logic/contracts/panel-gestures.md
-const uint16_t BTN_DOUBLE_CLICK_MS = 600;   // вікно подвійного натискання «1»/«2»
-const uint16_t BTN_LONG_PRESS_MS   = 2000;  // поріг довгого утримання «1»/«2»
+const uint16_t BTN_DOUBLE_CLICK_MS = 600;   // вікно подвійного натискання лише «1»
+const uint16_t BTN_LONG_PRESS_MS   = 2000;  // поріг довгого утримання лише «1»
 
 // ─────────────────────────── Таблиці ───────────────────────────
 
@@ -91,11 +92,12 @@ const ButtonDef BUTTONS[BTN_COUNT] = {
   { "ПАР",       '3' },
 };
 
-// Класифікатор жестів лише для «1»/«2» (data-model EspressoGestureClassifier).
+// Класифікатор жестів лише для «1» (data-model EspressoGestureClassifier).
 // Вікно/поріг — BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS на початку скетчу.
-// FSM: espressoGestureOnConfirmedPress / OnConfirmedRelease / Tick (T100).
-// handlePress/handleRelease → класифікатор для «1»/«2» (T101).
-// Scan-loop: спочатку фронти, потім tick WAIT_GAP / LONG (T102). «пар» без класифікатора.
+// FSM: espressoGestureOnConfirmedPress / OnConfirmedRelease / Tick.
+// handlePress/handleRelease → класифікатор лише для «1».
+// Scan-loop: спочатку фронти, потім tick WAIT_GAP / LONG. «пар» без класифікатора.
+// «2»: класифікатора немає (Espresso2Press); confirmed press → B2 одразу; release без кадру.
 enum EspressoGesturePhase : uint8_t {
   IDLE,
   WAIT_SECOND,
@@ -114,7 +116,6 @@ struct EspressoGestureClassifier {
 SoftwareSerial link(LINK_RX_PIN, LINK_TX_PIN);
 
 static EspressoGestureClassifier espresso1Gesture = { IDLE, 0 };
-static EspressoGestureClassifier espresso2Gesture = { IDLE, 0 };
 
 LedVis   ledMode[LED_COUNT];
 bool     brewing1 = false;
@@ -183,8 +184,6 @@ void setup() {
 
   espresso1Gesture.phase = IDLE;
   espresso1Gesture.t0Ms  = 0;
-  espresso2Gesture.phase = IDLE;
-  espresso2Gesture.t0Ms  = 0;
 
   allPanelHighZ();
 
@@ -215,9 +214,8 @@ void loop() {
     lastScanMs = now;
     scanButtons();   // гасить LED → сканує → applyLedMux()
     // Спочатку confirmed press/release (scanButtons), потім tick:
-    // друге press у WAIT_GAP встигає дати D* до expiry вікна на тому ж такті.
+    // друге press «1» у WAIT_GAP встигає дати D1 до expiry вікна на тому ж такті.
     espressoGestureTick(espresso1Gesture, '1', now);
-    espressoGestureTick(espresso2Gesture, '2', now);
   }
 }
 
@@ -362,13 +360,14 @@ void handlePress(uint8_t btn) {
   Serial.print(BUTTONS[btn].name);
   Serial.println(F("» підтверджено"));
 
-  // «1»/«2»: класифікатор замість rising-edge B1/B2 (FR-036, panel-gestures.md).
+  // «1»: класифікатор замість rising-edge B1 (FR-036, panel-gestures.md).
   if (btn == BTN_ESPRESSO_1) {
     espressoGestureOnConfirmedPress(espresso1Gesture, '1', millis());
     return;
   }
+  // «2»: confirmed press → B2 одразу, без класифікації (FR-036/037, Espresso2Press).
   if (btn == BTN_ESPRESSO_2) {
-    espressoGestureOnConfirmedPress(espresso2Gesture, '2', millis());
+    sendButtonEvent(btn);
     return;
   }
 
@@ -377,13 +376,13 @@ void handlePress(uint8_t btn) {
 }
 
 void handleRelease(uint8_t btn) {
-  // «1»/«2»: confirmed release у класифікатор; UART B*/D*/L* — лише з FSM.
+  // «1»: confirmed release у класифікатор; UART B1/D1/L1 — лише з FSM.
   if (btn == BTN_ESPRESSO_1) {
     espressoGestureOnConfirmedRelease(espresso1Gesture, '1', millis());
     return;
   }
+  // «2»: confirmed release кадру не шле; L2 не шлеться (FR-036/040, Espresso2Press).
   if (btn == BTN_ESPRESSO_2) {
-    espressoGestureOnConfirmedRelease(espresso2Gesture, '2', millis());
     return;
   }
   if (btn != BTN_STEAM) return;
@@ -409,16 +408,16 @@ void sendSteamRelease() {
   link.write('\n');
 }
 
-// Кадр жестів «1»/«2»: B*/D*/L* — 2 символи + '\n'. Контракт panel-gestures.md.
+// Кадр жестів лише «1»: B1/D1/L1 — 2 символи + '\n'. Контракт panel-gestures.md.
 void sendEspressoGestureFrame(char kind, char buttonCode) {
   link.write(kind);
   link.write(buttonCode);
   link.write('\n');
 }
 
-// Per-button FSM. Порівняння лише з BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS.
-// Press/release підключені з handlePress/handleRelease (T101).
-// WAIT_GAP / LONG без нового фронту — espressoGestureTick після scanButtons (T102).
+// FSM лише кнопки «1». Порівняння лише з BTN_DOUBLE_CLICK_MS / BTN_LONG_PRESS_MS.
+// Press/release «1» підключені з handlePress/handleRelease.
+// WAIT_GAP / LONG без нового фронту — espressoGestureTick після scanButtons.
 void espressoGestureOnConfirmedPress(EspressoGestureClassifier &g, char buttonCode, uint32_t now) {
   if (g.phase == WAIT_GAP) {
     const uint32_t elapsed = now - g.t0Ms;

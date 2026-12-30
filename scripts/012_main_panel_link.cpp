@@ -11,12 +11,16 @@
 //   спільний GND між двома Nano
 //
 // USB Serial 115200:
-//   вхід  B1/B2/B3 з панелі — друкується як «BTN …»
-//         R3 — відпускання «пар»; D1/D2/L1/L2 — жести (лише лог)
+//   вхід  B1 (класифіковане «1») / B2 (confirmed press «2» одразу) / B3
+//         — друкується як «BTN …»
+//         R3 — відпускання «пар»; D1/L1 — жести «1» (лише лог)
+//         D2/L2 панель не шле; якщо кадр прийде — лог, НЕ як B2
 //   вихід: наберіть HE1, HE0, P11, … — кадр піде на панель
 //
-// Автосимуляція (команда A): лише класифіковані B1/B2/B3 шлють типову
-// відповідь з паузами. R3/D*/L* не стартують пролив. Без таймерів 600/2000.
+// Автосимуляція (команда A): B1 (після класифікації), миттєвий B2 і B3
+// шлють типову відповідь з паузами. R3 / D1 / L1 не стартують пролив.
+// D2/L2, якщо з’являться, теж лише лог — MUST NOT трактувати як B2.
+// Без таймерів 600/2000 на цій заглушці.
 
 #include <Arduino.h>
 #include <SoftwareSerial.h>
@@ -94,8 +98,9 @@ void handlePanelByte(char c) {
     if (linkLen > 0) {
       linkBuf[linkLen] = '\0';
 
-      // Ingress: classified B1/B2/B3 → onButton + auto-reply.
-      // R3 / D1/D2/L1/L2 → USB log only (MUST NOT call onButton).
+      // Ingress: classified B1, immediate B2, B3 → onButton + auto-reply.
+      // R3 / D1 / L1 → USB log only (MUST NOT call onButton).
+      // Stray D2/L2 → USB log only; MUST NOT treat as B2 / onButton.
       // 2-char D1/D2 vs 3-char DC*: length gate keeps DC* as unknown.
       if (linkLen == 2 && linkBuf[0] == 'B' &&
           (linkBuf[1] == '1' || linkBuf[1] == '2' || linkBuf[1] == '3')) {
@@ -107,8 +112,14 @@ void handlePanelByte(char c) {
         Serial.println(linkBuf);
       } else if (linkLen == 2 &&
                  (linkBuf[0] == 'D' || linkBuf[0] == 'L') &&
-                 (linkBuf[1] == '1' || linkBuf[1] == '2')) {
+                 linkBuf[1] == '1') {
         Serial.print(F("← панель gesture "));
+        Serial.println(linkBuf);
+      } else if (linkLen == 2 &&
+                 (linkBuf[0] == 'D' || linkBuf[0] == 'L') &&
+                 linkBuf[1] == '2') {
+        // Panel MUST NOT send D2/L2; if a stray frame arrives, log only.
+        Serial.print(F("← панель stray (not B2) "));
         Serial.println(linkBuf);
       } else {
         Serial.print(F("← панель (невідомо) "));
@@ -128,7 +139,8 @@ void handlePanelByte(char c) {
 }
 
 void onButton(char code) {
-  // Auto-reply / brew simulation: classified B1/B2/B3 only.
+  // Auto-reply / brew simulation: classified B1, immediate B2, B3 only.
+  // D1/L1 and stray D2/L2 never reach here.
   if (!autoReply) return;
 
   switch (code) {
@@ -138,6 +150,7 @@ void onButton(char code) {
       queueReply("P10", 3000);
       break;
     case '2':
+      // Immediate B2 (confirmed press «2»): same brew demo as B1/B3 auto-reply.
       sendToPanel("P21");
       queueReply("P20", 3000);
       break;
@@ -261,7 +274,7 @@ void executePcCommand(const char *cmd) {
 
 void printHelp() {
   Serial.println(F("Команди на панель: HE1 HE0 P11 P10 P21 P20 HS1 HS0 SS1 SS0 LT1 LT0 DC1 DC2 DC0 DCX"));
-  Serial.println(F("A — авто-відповіді лише на B1/B2/B3 (увімк за замовч.) | M — лише ручні"));
-  Serial.println(F("R3 / D1 D2 L1 L2 — лог подій, без проливу"));
+  Serial.println(F("A — авто-відповіді на B1 / миттєвий B2 / B3 (увімк за замовч.) | M — лише ручні"));
+  Serial.println(F("R3 / D1 L1 — лог, без проливу; D2 L2 якщо прийдуть — лог, не як B2"));
   Serial.println(F("? — довідка | лінк D9←D6, D8→D5, 19200"));
 }

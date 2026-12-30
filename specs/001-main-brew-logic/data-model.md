@@ -4,6 +4,8 @@
 
 Оновлено після clarify/plan 2026-12-27: класифікатор жестів на панелі; коди `B*`/`D*`/`L*`; tunables `BTN_DOUBLE_CLICK_MS` / `BTN_LONG_PRESS_MS`.
 
+Оновлено після clarify/plan 2026-12-30: класифікатор лише для «1»; «2» дає `B2` на confirmed press; `D2`/`L2` не існують.
+
 ## Entities
 
 ### MachineState (FSM)
@@ -94,24 +96,36 @@
 
 | Direction | Codes |
 | --- | --- |
-| In (panel → main) | `B1`/`B2` (одиночне після класифікації), `D1`/`D2` (double), `L1`/`L2` (long), `B3`/`R3` (пар press/release) |
+| In (panel → main) | `B1` (одиночне «1» після класифікації), `B2` (confirmed press «2»), `D1` (double «1»), `L1` (long «1»), `B3`/`R3` (пар press/release). `D2`/`L2` панель не шле |
 | Out (main → panel) | `HE1`/`HE0`, `P11`/`P10`, `P21`/`P20`, `HS1`/`HS0`, `SS1`/`SS0`, `LT1`/`LT0`, `DC1`/`DC0`/`DC2`/`DCX` |
 | Service (USB → main) | `DC0` (обов’язково); опційно тестові `DC1`, `TIME`, зменшений інтервал |
 
 Формат: ASCII ≤3 символи + `\n`, UART 19200 8N1. `LT1` = LED3 double-blink. Панель `011` оновлюється разом з основною.
 
-### EspressoGestureClassifier (panel only)
+### EspressoGestureClassifier (panel only, кнопка «1»)
 
-Окремий екземпляр на «1» і на «2». Деталі — [contracts/panel-gestures.md](./contracts/panel-gestures.md).
+Один екземпляр лише для «1 еспресо». Деталі — [contracts/panel-gestures.md](./contracts/panel-gestures.md).
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `phase` | enum | `IDLE` / `WAIT_SECOND` / `WAIT_GAP` / `LONG_LATCH` / `DOUBLE_LATCH` |
-| `t0Ms` | uint32 | `millis()` першого confirmed press |
+| `t0Ms` | uint32 | `millis()` першого confirmed press «1» |
 | `doubleWindowMs` | const | `BTN_DOUBLE_CLICK_MS` (дефолт 600) на початку `011` |
 | `longPressMs` | const | `BTN_LONG_PRESS_MS` (дефолт 2000) на початку `011` |
 
-**Rules**: emit `B*` лише коли жест уже не double/long; `D*` на початку другого press; `L*` у момент порога long; після `D*` утримання другого press ≥ long **не** дає `L*`; кнопки незалежні.
+**Rules**: emit `B1` лише коли жест «1» уже не double/long; `D1` на початку другого press «1»; `L1` у момент порога long; після `D1` утримання другого press ≥ long **не** дає `L1`. Натискання «2» жест «1» не скасовує.
+
+### Espresso2Press (panel only, кнопка «2»)
+
+Класифікатора немає.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| emit | `B2` | На кожен confirmed press «2» після debounce |
+| release | — | Release «2» кадру не шле |
+| double / long | — | Не класифікуються; `D2`/`L2` не шлються |
+
+**Rules**: друге confirmed press «2» = ще один `B2`; утримання ≥ 2 с не скасовує вже надісланий `B2`.
 
 ### WaterCounter
 
@@ -170,11 +184,11 @@
 1. Espresso heat ready (`HE0`): `Tt ≥ espressoTargetC − READY_BAND_C` continuously for `READY_HOLD_MS` (no upper bound).
 2. Espresso cool ready (`LT0`): `Tt ≤ espressoTargetC + READY_BAND_C` continuously for `READY_HOLD_MS` (upper bound only).
 3. Steam ready (`HS0`): `Tt ≥ STEAM_READY_TARGET_C` (120) → immediate. In `STEAM_READY` handle closed: `Tt < 120` → auto `STEAM_HEAT`. In `STEAM_FLOW`: target 128; Tt drop does **not** leave flow / pause pump.
-4. During `ESPRESSO_HEAT`: ignore `B1`/`B2`/`B3` and `D*`/`L*`.
-5. During `COLD_FLUSH`: only classified `B1` stops early (≤ `ESPRESSO_BUTTON_REACT_MAX_MS`); heater OFF; OLED countdown; duration `COLD_FLUSH_MS` @ 100 %. `D*`/`L*` ignore.
-6. During `BREW_2`: only classified `B2` stops; brew-flow PI only in phase `FLOW`; OLED FR-008 labels (no `Pump_target`). `D*`/`L*` ignore.
+4. During `ESPRESSO_HEAT`: ignore `B1`/`B2`/`B3` and `D1`/`L1`.
+5. During `COLD_FLUSH`: only classified `B1` stops early (≤ `ESPRESSO_BUTTON_REACT_MAX_MS`); heater OFF; OLED countdown; duration `COLD_FLUSH_MS` @ 100 %. `B2`/`D1`/`L1` ignore.
+6. During `BREW_2`: only `B2` (confirmed press «2») stops (≤ `BUTTON_REACT_MAX_MS`); brew-flow PI only in phase `FLOW`; OLED FR-008 labels (no `Pump_target`). `B1`/`D1`/`L1` ignore.
 6b. During `ESPRESSO_HEAT` / `ESPRESSO_READY`: OLED FR-034 (5 values / 4 rows; includes `Pump_target`).
-7. During `HS1`/`HS0`/`SS*`: `B1`/`B2` → `coolOrReady()`; `B3` ignored; no idle auto-exit.
+7. During `HS1`/`HS0`/`SS*`: classified `B1` or immediate `B2` → `coolOrReady()`; `B3` ignored; no idle auto-exit. `B2` steam-exit ≤ `BUTTON_REACT_MAX_MS`.
 8. During `STEAM_COOL`: heater OFF; open handle → pulse; cool-ready → pump 0 + `LT0`; OLED steam layout; `B3` = `enterSteam()`.
 9. Pump MUST be 0% outside `COLD_FLUSH`, brew-2 FLOW/preinfuse, and steam/cool pulse ON phases.
 10. Pot A1 → 85…105 °C; pot A0 → 50…100 %.
